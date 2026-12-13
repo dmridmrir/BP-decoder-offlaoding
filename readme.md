@@ -1,7 +1,7 @@
 # BP-PIM: Offloading Quantum BP Decoding to UPMEM PIM
 
 ## Overview
-
+<img width="2098" height="749" alt="decoder-offload-cpu-dpu" src="https://github.com/user-attachments/assets/aaca9324-454a-4be1-bfe8-dd0c48c44d40" />
 This project implements a quantum error correction (QEC) Belief Propagation (BP) decoder on UPMEM Processing-in-Memory (PIM) using Data Processing Units (DPUs).
 
 The goal is to improve decoding throughput by exploiting DPU-level parallelism when processing multiple syndromes. Each DPU uses **11 cooperating tasklets to decode a single syndrome**, allowing multiple syndromes to be processed in parallel across available DPUs.
