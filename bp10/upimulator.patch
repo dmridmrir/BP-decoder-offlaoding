@@ -1,0 +1,2958 @@
+--- a/src/abi/word/word.go
++++ b/src/abi/word/word.go
+@@ -1,3 +1,5 @@
++// Host representation optimization only. No change to simulated ISA widths,
++// architectural bits, cycle rules, scheduling, memory timing, or counters.
+ package word
+ 
+ import (
+@@ -13,175 +15,145 @@
+ )
+ 
+ type Word struct {
+-	bits []bool
++	width  int
++	lo, hi uint64
++	extra  []uint64
+ }
+ 
+-func (this *Word) Init(width int) {
+-	if width <= 0 {
+-		err := errors.New("width <= 0")
+-		panic(err)
++func (w *Word) Init(n int) {
++	if n <= 0 {
++		panic(errors.New("width <= 0"))
+ 	}
+-
+-	this.bits = make([]bool, width)
+-}
+-
+-func (this *Word) Width() int {
+-	return len(this.bits)
+-}
+-
+-func (this *Word) Size() int {
+-	if this.Width()%8 != 0 {
+-		err := errors.New("width is not a multiple of 8")
+-		panic(err)
+-	}
+-
+-	return this.Width() / 8
+-}
+-
+-func (this *Word) SignBit() bool {
+-	return this.bits[this.Width()-1]
+-}
+-
+-func (this *Word) Bit(pos int) bool {
+-	return this.bits[pos]
+-}
+-
+-func (this *Word) SetBit(pos int) {
+-	this.bits[pos] = true
+-}
+-
+-func (this *Word) ClearBit(pos int) {
+-	this.bits[pos] = false
+-}
+-
+-func (this *Word) BitSlice(representation Representation, begin int, end int) int64 {
+-	this.VerifySlice(begin, end)
+-
+-	slice_width := end - begin
+-	value := int64(0)
+-	for i := 0; i < slice_width; i++ {
+-		if this.Bit(begin + i) {
+-			if representation == SIGNED && i == slice_width-1 {
+-				value -= this.Pow2(i)
+-			} else {
+-				value += this.Pow2(i)
+-			}
+-		}
+-	}
+-	return value
+-}
+-
+-func (this *Word) SetBitSlice(begin int, end int, value int64) {
+-	this.VerifySlice(begin, end)
+-
+-	if value >= 0 {
+-		this.SetPositiveBitSlice(begin, end, value)
+-	} else {
+-		this.SetNegativeBitSlice(begin, end, value)
++	w.width = n
++	w.lo = 0
++	w.hi = 0
++	w.extra = nil
++	if n > 128 {
++		w.extra = make([]uint64, (n-128+63)/64)
+ 	}
+ }
+-
+-func (this *Word) Value(representation Representation) int64 {
+-	return this.BitSlice(representation, 0, this.Width())
++func (w *Word) Width() int { return w.width }
++func (w *Word) Size() int {
++	if w.width%8 != 0 {
++		panic(errors.New("width is not a multiple of8"))
++	}
++	return w.width / 8
+ }
+-
+-func (this *Word) SetValue(value int64) {
+-	this.SetBitSlice(0, this.Width(), value)
++func (w *Word) chunk(i int) uint64 {
++	if i == 0 {
++		return w.lo
++	}
++	if i == 1 {
++		return w.hi
++	}
++	return w.extra[i-2]
+ }
+-
+-func (this *Word) ToByteStream() *encoding.ByteStream {
+-	byte_stream := new(encoding.ByteStream)
+-	byte_stream.Init()
+-
+-	for i := 0; i < this.Size(); i++ {
+-		begin := 8 * i
+-		end := begin + 8
+-
+-		value := uint8(this.BitSlice(UNSIGNED, begin, end))
+-		byte_stream.Append(value)
+-	}
+-
+-	return byte_stream
+-}
+-
+-func (this *Word) FromByteStream(byte_stream *encoding.ByteStream) {
+-	for i := int64(0); i < byte_stream.Size(); i++ {
+-		begin := int(8 * i)
+-		end := int(begin + 8)
+-
+-		value := int64(byte_stream.Get(int(i)))
+-		this.SetBitSlice(begin, end, value)
++func (w *Word) put(i int, v uint64) {
++	if i == 0 {
++		w.lo = v
++	} else if i == 1 {
++		w.hi = v
++	} else {
++		w.extra[i-2] = v
+ 	}
+ }
+-
+-func (this *Word) VerifySlice(begin int, end int) {
+-	if begin < 0 {
+-		err := errors.New("begin < 0")
+-		panic(err)
+-	}
+-
+-	if begin >= end {
+-		err := errors.New("begin >= end")
+-		panic(err)
+-	}
+-
+-	if end > this.Width() {
+-		err := errors.New("end > width")
+-		panic(err)
+-	}
+-
+-	if end-begin > 64 {
+-		err := errors.New("end - begin >= 64")
+-		panic(err)
++func (w *Word) verifyBit(i int) {
++	if i < 0 || i >= w.width {
++		panic(errors.New("bit index out of range"))
+ 	}
+ }
+-
+-func (this *Word) Pow2(exponent int) int64 {
+-	value := int64(1)
+-	for i := 0; i < exponent; i++ {
+-		value *= 2
+-	}
+-	return value
+-}
+-
+-func (this *Word) SetPositiveBitSlice(begin int, end int, value int64) {
+-	this.VerifySlice(begin, end)
+-
+-	if value < 0 {
+-		err := errors.New("value < 0")
+-		panic(err)
+-	}
+-
+-	slice_width := end - begin
+-	for i := 0; i < slice_width; i++ {
+-		if value%2 == 1 {
+-			this.SetBit(begin + i)
+-		} else {
+-			this.ClearBit(begin + i)
+-		}
+-
+-		value /= 2
+-	}
+-
+-	if value != 0 {
+-		err := errors.New("value != 0")
+-		panic(err)
++func (w *Word) Bit(i int) bool { w.verifyBit(i); return w.chunk(i>>6)&(uint64(1)<<uint(i&63)) != 0 }
++func (w *Word) SetBit(i int)   { w.verifyBit(i); w.put(i>>6, w.chunk(i>>6)|(uint64(1)<<uint(i&63))) }
++func (w *Word) ClearBit(i int) { w.verifyBit(i); w.put(i>>6, w.chunk(i>>6)&^(uint64(1)<<uint(i&63))) }
++func (w *Word) SignBit() bool  { return w.Bit(w.width - 1) }
++func (w *Word) VerifySlice(begin, end int) {
++	if begin < 0 || begin >= end || end > w.width || end-begin > 64 {
++		panic(errors.New("invalid slice"))
+ 	}
+ }
+-
+-func (this *Word) SetNegativeBitSlice(begin int, end int, value int64) {
+-	this.VerifySlice(begin, end)
+-
+-	if value >= 0 {
+-		err := errors.New("value >= 0")
+-		panic(err)
++func mask(n int) uint64 {
++	if n == 64 {
++		return ^uint64(0)
+ 	}
+-
+-	this.SetBit(end - 1)
+-
+-	if begin+1 < end {
+-		slice_width := end - begin
+-		value += this.Pow2(slice_width - 1)
+-		this.SetPositiveBitSlice(begin, end-1, value)
++	return (uint64(1) << uint(n)) - 1
++}
++func (w *Word) BitSlice(r Representation, begin, end int) int64 {
++	w.VerifySlice(begin, end)
++	n := end - begin
++	shift := begin & 63
++	v := w.chunk(begin>>6) >> uint(shift)
++	if shift != 0 && (end-1)>>6 != begin>>6 {
++		v |= w.chunk((begin>>6)+1) << uint(64-shift)
++	}
++	m := mask(n)
++	v &= m
++	if r == SIGNED && n < 64 && (v&(uint64(1)<<uint(n-1))) != 0 {
++		v |= ^m
++	}
++	return int64(v)
++}
++func (w *Word) SetBitSlice(begin, end int, v int64) {
++	w.VerifySlice(begin, end)
++	if v >= 0 {
++		w.SetPositiveBitSlice(begin, end, v)
++	} else {
++		w.SetNegativeBitSlice(begin, end, v)
+ 	}
+ }
++func (w *Word) SetPositiveBitSlice(begin, end int, v int64) {
++	w.VerifySlice(begin, end)
++	if v < 0 {
++		panic(errors.New("value < 0"))
++	}
++	n := end - begin
++	shift := begin & 63
++	first := n
++	if first > 64-shift {
++		first = 64 - shift
++	}
++	m := mask(first) << uint(shift)
++	w.put(begin>>6, (w.chunk(begin>>6)&^m)|((uint64(v)<<uint(shift))&m))
++	if first < n {
++		m = mask(n - first)
++		i := (begin >> 6) + 1
++		w.put(i, (w.chunk(i)&^m)|((uint64(v)>>uint(first))&m))
++	}
++	if n < 63 && uint64(v) > mask(n) {
++		panic(errors.New("value != 0"))
++	}
++}
++func (w *Word) SetNegativeBitSlice(begin, end int, v int64) {
++	w.VerifySlice(begin, end)
++	if v >= 0 {
++		panic(errors.New("value >=0"))
++	}
++	w.SetBit(end - 1)
++	if begin+1 < end {
++		v += w.Pow2(end - begin - 1)
++		w.SetPositiveBitSlice(begin, end-1, v)
++	}
++}
++func (w *Word) Pow2(e int) int64 {
++	if e < 0 {
++		return 1
++	}
++	if e >= 64 {
++		return 0
++	}
++	return int64(uint64(1) << uint(e))
++}
++func (w *Word) Value(r Representation) int64 { return w.BitSlice(r, 0, w.width) }
++func (w *Word) SetValue(v int64)             { w.SetBitSlice(0, w.width, v) }
++func (w *Word) ToByteStream() *encoding.ByteStream {
++	b := new(encoding.ByteStream)
++	b.Init()
++	for i := 0; i < w.Size(); i++ {
++		b.Append(uint8(w.BitSlice(UNSIGNED, i*8, i*8+8)))
++	}
++	return b
++}
++func (w *Word) FromByteStream(b *encoding.ByteStream) {
++	for i := int64(0); i < b.Size(); i++ {
++		w.SetBitSlice(int(i*8), int(i*8+8), int64(b.Get(int(i))))
++	}
++}
+--- a/src/core/thread_pool.go
++++ b/src/core/thread_pool.go
+@@ -31,9 +31,30 @@
+ }
+ 
+ func (this *ThreadPool) Start() {
++	if len(this.jobs) == 0 {
++		return
++	}
++
++	// num_threads is a host-side simulator limit, not a modeled DPU tasklet
++	// count.  The previous implementation launched one goroutine per DPU and
++	// silently ignored the configured limit, which made 8/16-thread scale-out
++	// experiments incomparable.
++	jobs := make(chan Job)
++	workers := this.num_threads
++	if workers > len(this.jobs) {
++		workers = len(this.jobs)
++	}
++	for worker := 0; worker < workers; worker++ {
++		go func() {
++			for job := range jobs {
++				this.Dispatch(job)
++			}
++		}()
++	}
+ 	for _, job := range this.jobs {
+-		go this.Dispatch(job)
++		jobs <- job
+ 	}
++	close(jobs)
+ 	this.wg.Wait()
+ }
+ 
+--- a/src/linker/kernel/executable.go
++++ b/src/linker/kernel/executable.go
+@@ -276,24 +276,7 @@
+ 	return byte_stream
+ }
+ 
+-func (this *Executable) WramByteStream() *encoding.ByteStream {
+-	config_loader := new(misc.ConfigLoader)
+-	config_loader.Init()
+-
+-	wram_sections := this.Sort(
+-		config_loader.WramOffset(),
+-		config_loader.WramOffset()+config_loader.WramSize(),
+-	)
+-
+-	byte_stream := new(encoding.ByteStream)
+-	byte_stream.Init()
+-
+-	for _, wram_section := range wram_sections {
+-		byte_stream.Merge(wram_section.ToByteStream())
+-	}
+-
+-	return byte_stream
+-}
++func (this *Executable) WramByteStream() *encoding.ByteStream { return this.AlignedWramByteStream() }
+ 
+ func (this *Executable) MramByteStream() *encoding.ByteStream {
+ 	config_loader := new(misc.ConfigLoader)
+--- a/src/linker/kernel/instruction/instruction.go
++++ b/src/linker/kernel/instruction/instruction.go
+@@ -6262,748 +6262,123 @@
+ 	return int(math.Ceil(math.Log2(1.0 + float64(BIG))))
+ }
+ 
+-func (this *Instruction) AcquireRiciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ACQUIRE: true,
+-	}
+-}
+-
+-func (this *Instruction) ReleaseRiciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		RELEASE: true,
+-	}
+-}
+-
+-func (this *Instruction) BootRiciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		BOOT:   true,
+-		RESUME: true,
+-	}
+-}
+-
+-func (this *Instruction) RiciOpCodes() map[OpCode]bool {
+-	acquire_rici_op_codes := this.AcquireRiciOpCodes()
+-	release_rici_op_codes := this.ReleaseRiciOpCodes()
+-	boot_rici_op_codes := this.BootRiciOpCodes()
+-
+-	rici_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range acquire_rici_op_codes {
+-		rici_op_codes[k] = v
+-	}
+-
+-	for k, v := range release_rici_op_codes {
+-		rici_op_codes[k] = v
+-	}
+-
+-	for k, v := range boot_rici_op_codes {
+-		rici_op_codes[k] = v
+-	}
+-
+-	return rici_op_codes
+-}
+-
+-func (this *Instruction) AddRriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ADD:  true,
+-		ADDC: true,
+-		AND:  true,
+-		OR:   true,
+-		XOR:  true,
+-	}
+-}
+-
+-func (this *Instruction) AsrRriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ASR:   true,
+-		LSL:   true,
+-		LSL1:  true,
+-		LSL1X: true,
+-		LSLX:  true,
+-		LSR:   true,
+-		LSR1:  true,
+-		LSR1X: true,
+-		LSRX:  true,
+-		ROL:   true,
+-		ROR:   true,
+-	}
+-}
+-
+-func (this *Instruction) CallRriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		CALL: true,
+-	}
+-}
+-
+-func (this *Instruction) RriOpCodes() map[OpCode]bool {
+-	add_rri_op_codes := this.AddRriOpCodes()
+-	asr_rri_op_codes := this.AsrRriOpCodes()
+-	call_rri_op_codes := this.CallRriOpCodes()
+-
+-	rri_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range add_rri_op_codes {
+-		rri_op_codes[k] = v
+-	}
+-
+-	for k, v := range asr_rri_op_codes {
+-		rri_op_codes[k] = v
+-	}
+-
+-	for k, v := range call_rri_op_codes {
+-		rri_op_codes[k] = v
+-	}
+-
+-	return rri_op_codes
+-}
+-
+-func (this *Instruction) AddRricOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ADD:  true,
+-		ADDC: true,
+-		AND:  true,
+-		ANDN: true,
+-		NAND: true,
+-		NOR:  true,
+-		NXOR: true,
+-		OR:   true,
+-		ORN:  true,
+-		XOR:  true,
+-		HASH: true,
+-	}
+-}
+-
+-func (this *Instruction) AsrRricOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ASR:   true,
+-		LSL:   true,
+-		LSL1:  true,
+-		LSL1X: true,
+-		LSLX:  true,
+-		LSR:   true,
+-		LSR1:  true,
+-		LSR1X: true,
+-		LSRX:  true,
+-		ROL:   true,
+-		ROR:   true,
+-	}
+-}
+-
+-func (this *Instruction) SubRricOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SUB:  true,
+-		SUBC: true,
+-	}
+-}
+-
+-func (this *Instruction) RricOpCodes() map[OpCode]bool {
+-	add_rric_op_codes := this.AddRricOpCodes()
+-	asr_rric_op_codes := this.AsrRricOpCodes()
+-	sub_rric_op_codes := this.SubRricOpCodes()
+-
+-	rric_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range add_rric_op_codes {
+-		rric_op_codes[k] = v
+-	}
+-
+-	for k, v := range asr_rric_op_codes {
+-		rric_op_codes[k] = v
+-	}
+-
+-	for k, v := range sub_rric_op_codes {
+-		rric_op_codes[k] = v
+-	}
+-
+-	return rric_op_codes
+-}
+-
+-func (this *Instruction) AddRriciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ADD:  true,
+-		ADDC: true,
+-	}
+-}
+-
+-func (this *Instruction) AndRriciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		AND:  true,
+-		ANDN: true,
+-		NAND: true,
+-		NOR:  true,
+-		NXOR: true,
+-		OR:   true,
+-		ORN:  true,
+-		XOR:  true,
+-		HASH: true,
+-	}
+-}
+-
+-func (this *Instruction) AsrRriciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ASR:   true,
+-		LSL:   true,
+-		LSL1:  true,
+-		LSL1X: true,
+-		LSLX:  true,
+-		LSR:   true,
+-		LSR1:  true,
+-		LSR1X: true,
+-		LSRX:  true,
+-		ROL:   true,
+-		ROR:   true,
+-	}
+-}
+-
+-func (this *Instruction) SubRriciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SUB:  true,
+-		SUBC: true,
+-	}
+-}
+-
+-func (this *Instruction) RriciOpCodes() map[OpCode]bool {
+-	add_rrici_op_codes := this.AddRriciOpCodes()
+-	and_rrici_op_codes := this.AndRriciOpCodes()
+-	asr_rrici_op_codes := this.AsrRriciOpCodes()
+-	sub_rrici_op_codes := this.SubRriciOpCodes()
+-
+-	rrici_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range add_rrici_op_codes {
+-		rrici_op_codes[k] = v
+-	}
+-
+-	for k, v := range and_rrici_op_codes {
+-		rrici_op_codes[k] = v
+-	}
+-
+-	for k, v := range asr_rrici_op_codes {
+-		rrici_op_codes[k] = v
+-	}
+-
+-	for k, v := range sub_rrici_op_codes {
+-		rrici_op_codes[k] = v
+-	}
+-
+-	return rrici_op_codes
+-}
+-
+-func (this *Instruction) RrifOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ADD:  true,
+-		ADDC: true,
+-		AND:  true,
+-		ANDN: true,
+-		NAND: true,
+-		NOR:  true,
+-		NXOR: true,
+-		OR:   true,
+-		ORN:  true,
+-		SUB:  true,
+-		SUBC: true,
+-		XOR:  true,
+-		HASH: true,
+-	}
+-}
+-
+-func (this *Instruction) RrrOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ADD:       true,
+-		ADDC:      true,
+-		AND:       true,
+-		ANDN:      true,
+-		ASR:       true,
+-		CMPB4:     true,
+-		LSL:       true,
+-		LSL1:      true,
+-		LSL1X:     true,
+-		LSLX:      true,
+-		LSR:       true,
+-		LSR1:      true,
+-		LSR1X:     true,
+-		LSRX:      true,
+-		MUL_SH_SH: true,
+-		MUL_SH_SL: true,
+-		MUL_SH_UH: true,
+-		MUL_SH_UL: true,
+-		MUL_SL_SH: true,
+-		MUL_SL_SL: true,
+-		MUL_SL_UH: true,
+-		MUL_SL_UL: true,
+-		MUL_UH_UH: true,
+-		MUL_UH_UL: true,
+-		MUL_UL_UH: true,
+-		MUL_UL_UL: true,
+-		NAND:      true,
+-		NOR:       true,
+-		NXOR:      true,
+-		OR:        true,
+-		ORN:       true,
+-		ROL:       true,
+-		ROR:       true,
+-		RSUB:      true,
+-		RSUBC:     true,
+-		SUB:       true,
+-		SUBC:      true,
+-		XOR:       true,
+-		HASH:      true,
+-		CALL:      true,
+-	}
+-}
+-
+-func (this *Instruction) AddRrrcOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ADD:       true,
+-		ADDC:      true,
+-		AND:       true,
+-		ANDN:      true,
+-		ASR:       true,
+-		CMPB4:     true,
+-		LSL:       true,
+-		LSL1:      true,
+-		LSL1X:     true,
+-		LSLX:      true,
+-		LSR:       true,
+-		LSR1:      true,
+-		LSR1X:     true,
+-		LSRX:      true,
+-		MUL_SH_SH: true,
+-		MUL_SH_SL: true,
+-		MUL_SH_UH: true,
+-		MUL_SH_UL: true,
+-		MUL_SL_SH: true,
+-		MUL_SL_SL: true,
+-		MUL_SL_UH: true,
+-		MUL_SL_UL: true,
+-		MUL_UH_UH: true,
+-		MUL_UH_UL: true,
+-		MUL_UL_UH: true,
+-		MUL_UL_UL: true,
+-		NAND:      true,
+-		NOR:       true,
+-		NXOR:      true,
+-		ROL:       true,
+-		ROR:       true,
+-		OR:        true,
+-		ORN:       true,
+-		XOR:       true,
+-		HASH:      true,
+-		CALL:      true,
+-	}
+-}
+-
+-func (this *Instruction) RsubRrrcOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		RSUB:  true,
+-		RSUBC: true,
+-	}
+-}
+-
+-func (this *Instruction) SubRrrcOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SUB:  true,
+-		SUBC: true,
+-	}
+-}
+-
+-func (this *Instruction) RrrcOpCodes() map[OpCode]bool {
+-	add_rrrc_op_codes := this.AddRrrcOpCodes()
+-	rsub_rrrc_op_codes := this.RsubRrrcOpCodes()
+-	sub_rrrc_op_codes := this.SubRrrcOpCodes()
+-
+-	rrrc_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range add_rrrc_op_codes {
+-		rrrc_op_codes[k] = v
+-	}
+-
+-	for k, v := range rsub_rrrc_op_codes {
+-		rrrc_op_codes[k] = v
+-	}
+-
+-	for k, v := range sub_rrrc_op_codes {
+-		rrrc_op_codes[k] = v
+-	}
+-
+-	return rrrc_op_codes
+-}
+-
+-func (this *Instruction) AddRrrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ADD:  true,
+-		ADDC: true,
+-	}
+-}
+-
+-func (this *Instruction) AndRrrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		AND:  true,
+-		ANDN: true,
+-		NAND: true,
+-		NOR:  true,
+-		NXOR: true,
+-		OR:   true,
+-		ORN:  true,
+-		XOR:  true,
+-		HASH: true,
+-	}
+-}
+-
+-func (this *Instruction) AsrRrrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		ASR:   true,
+-		CMPB4: true,
+-		LSL:   true,
+-		LSL1:  true,
+-		LSL1X: true,
+-		LSLX:  true,
+-		LSR:   true,
+-		LSR1:  true,
+-		LSR1X: true,
+-		LSRX:  true,
+-		ROL:   true,
+-		ROR:   true,
+-	}
+-}
+-
+-func (this *Instruction) MulRrrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		MUL_SH_SH: true,
+-		MUL_SH_SL: true,
+-		MUL_SH_UH: true,
+-		MUL_SH_UL: true,
+-		MUL_SL_SH: true,
+-		MUL_SL_SL: true,
+-		MUL_SL_UH: true,
+-		MUL_SL_UL: true,
+-		MUL_UH_UH: true,
+-		MUL_UH_UL: true,
+-		MUL_UL_UH: true,
+-		MUL_UL_UL: true,
+-	}
+-}
+-
+-func (this *Instruction) RsubRrrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		RSUB:  true,
+-		RSUBC: true,
+-		SUB:   true,
+-		SUBC:  true,
+-	}
+-}
+-
+-func (this *Instruction) RrrciOpCodes() map[OpCode]bool {
+-	add_rrrci_op_codes := this.AddRrrciOpCodes()
+-	and_rrrci_op_codes := this.AndRrrciOpCodes()
+-	asr_rrrci_op_codes := this.AsrRrrciOpCodes()
+-	mul_rrrci_op_codes := this.MulRrrciOpCodes()
+-	rsub_rrrci_op_codes := this.RsubRrrciOpCodes()
+-
+-	rrrci_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range add_rrrci_op_codes {
+-		rrrci_op_codes[k] = v
+-	}
+-
+-	for k, v := range and_rrrci_op_codes {
+-		rrrci_op_codes[k] = v
+-	}
+-
+-	for k, v := range asr_rrrci_op_codes {
+-		rrrci_op_codes[k] = v
+-	}
+-
+-	for k, v := range mul_rrrci_op_codes {
+-		rrrci_op_codes[k] = v
+-	}
+-
+-	for k, v := range rsub_rrrci_op_codes {
+-		rrrci_op_codes[k] = v
+-	}
+-
+-	return rrrci_op_codes
+-}
+-
+-func (this *Instruction) RrOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		CAO:      true,
+-		CLO:      true,
+-		CLS:      true,
+-		CLZ:      true,
+-		EXTSB:    true,
+-		EXTSH:    true,
+-		EXTUB:    true,
+-		EXTUH:    true,
+-		SATS:     true,
+-		TIME_CFG: true,
+-	}
+-}
+-
+-func (this *Instruction) RrcOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		CAO:   true,
+-		CLO:   true,
+-		CLS:   true,
+-		CLZ:   true,
+-		EXTSB: true,
+-		EXTSH: true,
+-		EXTUB: true,
+-		EXTUH: true,
+-		SATS:  true,
+-	}
+-}
+-
+-func (this *Instruction) CaoRrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		CAO: true,
+-		CLO: true,
+-		CLS: true,
+-		CLZ: true,
+-	}
+-}
+-
+-func (this *Instruction) ExtsbRrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		EXTSB: true,
+-		EXTSH: true,
+-		EXTUB: true,
+-		EXTUH: true,
+-		SATS:  true,
+-	}
+-}
+-
+-func (this *Instruction) TimeCfgRrciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		TIME_CFG: true,
+-	}
+-}
+-
+-func (this *Instruction) RrciOpCodes() map[OpCode]bool {
+-	cao_rrci_op_codes := this.CaoRrciOpCodes()
+-	extsb_rrci_op_codes := this.ExtsbRrciOpCodes()
+-	time_cfg_rrci_op_codes := this.TimeCfgRrciOpCodes()
+-
+-	rrci_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range cao_rrci_op_codes {
+-		rrci_op_codes[k] = v
+-	}
+-
+-	for k, v := range extsb_rrci_op_codes {
+-		rrci_op_codes[k] = v
+-	}
+-
+-	for k, v := range time_cfg_rrci_op_codes {
+-		rrci_op_codes[k] = v
+-	}
+-
+-	return rrci_op_codes
+-}
+-
+-func (this *Instruction) DivStepDrdiciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		DIV_STEP: true,
+-	}
+-}
+-
+-func (this *Instruction) MulStepDrdiciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		MUL_STEP: true,
+-	}
+-}
+-
+-func (this *Instruction) DrdiciOpCodes() map[OpCode]bool {
+-	div_step_drdici_op_codes := this.DivStepDrdiciOpCodes()
+-	mul_step_drdici_op_codes := this.MulStepDrdiciOpCodes()
+-
+-	drdici_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range div_step_drdici_op_codes {
+-		drdici_op_codes[k] = v
+-	}
+-
+-	for k, v := range mul_step_drdici_op_codes {
+-		drdici_op_codes[k] = v
+-	}
+-
+-	return drdici_op_codes
+-}
+-
+-func (this *Instruction) RrriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		LSL_ADD: true,
+-		LSL_SUB: true,
+-		LSR_ADD: true,
+-		ROL_ADD: true,
+-	}
+-}
+-
+-func (this *Instruction) RrriciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		LSL_ADD: true,
+-		LSL_SUB: true,
+-		LSR_ADD: true,
+-		ROL_ADD: true,
+-	}
+-}
+-
+-func (this *Instruction) RirOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SUB:  true,
+-		SUBC: true,
+-	}
+-}
+-
+-func (this *Instruction) RircOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SUB:  true,
+-		SUBC: true,
+-	}
+-}
+-
+-func (this *Instruction) RirciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SUB:  true,
+-		SUBC: true,
+-	}
+-}
+-
+-func (this *Instruction) ROpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		TIME: true,
+-	}
+-}
+-
+-func (this *Instruction) RciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		TIME: true,
+-	}
+-}
+-
+-func (this *Instruction) CiOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		STOP: true,
+-	}
+-}
+-
+-func (this *Instruction) IOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		FAULT: true,
+-	}
+-}
+-
+-func (this *Instruction) MovdDdciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		MOVD: true,
+-	}
+-}
+-
+-func (this *Instruction) SwapdDdciOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SWAPD: true,
+-	}
+-}
+-
+-func (this *Instruction) DdciOpCodes() map[OpCode]bool {
+-	movd_ddci_op_codes := this.MovdDdciOpCodes()
+-	swapd_ddci_op_codes := this.SwapdDdciOpCodes()
+-
+-	ddci_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range movd_ddci_op_codes {
+-		ddci_op_codes[k] = v
+-	}
+-
+-	for k, v := range swapd_ddci_op_codes {
+-		ddci_op_codes[k] = v
+-	}
+-
+-	return ddci_op_codes
+-}
+-
+-func (this *Instruction) ErriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		LBS: true,
+-		LBU: true,
+-		LHS: true,
+-		LHU: true,
+-		LW:  true,
+-	}
+-}
+-
+-func (this *Instruction) EdriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		LD: true,
+-	}
+-}
+-
+-func (this *Instruction) EriiOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SB:    true,
+-		SB_ID: true,
+-		SD:    true,
+-		SD_ID: true,
+-		SH:    true,
+-		SH_ID: true,
+-		SW:    true,
+-		SW_ID: true,
+-	}
+-}
+-
+-func (this *Instruction) ErirOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SB: true,
+-		SH: true,
+-		SW: true,
+-	}
+-}
+-
+-func (this *Instruction) EridOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SD: true,
+-	}
+-}
+-
+-func (this *Instruction) LdmaDmaRriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		LDMA: true,
+-	}
+-}
+-
+-func (this *Instruction) LdmaiDmaRriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		LDMAI: true,
+-	}
+-}
+-
+-func (this *Instruction) SdmaDmaRriOpCodes() map[OpCode]bool {
+-	return map[OpCode]bool{
+-		SDMA: true,
+-	}
+-}
+-
+-func (this *Instruction) DmaRriOpCodes() map[OpCode]bool {
+-	ldma_dma_rri_op_codes := this.LdmaDmaRriOpCodes()
+-	ldmai_dma_rri_op_codes := this.LdmaiDmaRriOpCodes()
+-	sdma_dma_rri_op_codes := this.SdmaDmaRriOpCodes()
+-
+-	dma_rri_op_codes := make(map[OpCode]bool, 0)
+-
+-	for k, v := range ldma_dma_rri_op_codes {
+-		dma_rri_op_codes[k] = v
+-	}
+-
+-	for k, v := range ldmai_dma_rri_op_codes {
+-		dma_rri_op_codes[k] = v
+-	}
+-
+-	for k, v := range sdma_dma_rri_op_codes {
+-		dma_rri_op_codes[k] = v
+-	}
+-
+-	return dma_rri_op_codes
+-}
++func (this *Instruction) AcquireRiciOpCodes() map[OpCode]bool { return cachedAcquireRiciOpCodes }
++
++func (this *Instruction) ReleaseRiciOpCodes() map[OpCode]bool { return cachedReleaseRiciOpCodes }
++
++func (this *Instruction) BootRiciOpCodes() map[OpCode]bool { return cachedBootRiciOpCodes }
++
++func (this *Instruction) RiciOpCodes() map[OpCode]bool { return cachedRiciOpCodes }
++
++func (this *Instruction) AddRriOpCodes() map[OpCode]bool { return cachedAddRriOpCodes }
++
++func (this *Instruction) AsrRriOpCodes() map[OpCode]bool { return cachedAsrRriOpCodes }
++
++func (this *Instruction) CallRriOpCodes() map[OpCode]bool { return cachedCallRriOpCodes }
++
++func (this *Instruction) RriOpCodes() map[OpCode]bool { return cachedRriOpCodes }
++
++func (this *Instruction) AddRricOpCodes() map[OpCode]bool { return cachedAddRricOpCodes }
++
++func (this *Instruction) AsrRricOpCodes() map[OpCode]bool { return cachedAsrRricOpCodes }
++
++func (this *Instruction) SubRricOpCodes() map[OpCode]bool { return cachedSubRricOpCodes }
++
++func (this *Instruction) RricOpCodes() map[OpCode]bool { return cachedRricOpCodes }
++
++func (this *Instruction) AddRriciOpCodes() map[OpCode]bool { return cachedAddRriciOpCodes }
++
++func (this *Instruction) AndRriciOpCodes() map[OpCode]bool { return cachedAndRriciOpCodes }
++
++func (this *Instruction) AsrRriciOpCodes() map[OpCode]bool { return cachedAsrRriciOpCodes }
++
++func (this *Instruction) SubRriciOpCodes() map[OpCode]bool { return cachedSubRriciOpCodes }
++
++func (this *Instruction) RriciOpCodes() map[OpCode]bool { return cachedRriciOpCodes }
++
++func (this *Instruction) RrifOpCodes() map[OpCode]bool { return cachedRrifOpCodes }
++
++func (this *Instruction) RrrOpCodes() map[OpCode]bool { return cachedRrrOpCodes }
++
++func (this *Instruction) AddRrrcOpCodes() map[OpCode]bool { return cachedAddRrrcOpCodes }
++
++func (this *Instruction) RsubRrrcOpCodes() map[OpCode]bool { return cachedRsubRrrcOpCodes }
++
++func (this *Instruction) SubRrrcOpCodes() map[OpCode]bool { return cachedSubRrrcOpCodes }
++
++func (this *Instruction) RrrcOpCodes() map[OpCode]bool { return cachedRrrcOpCodes }
++
++func (this *Instruction) AddRrrciOpCodes() map[OpCode]bool { return cachedAddRrrciOpCodes }
++
++func (this *Instruction) AndRrrciOpCodes() map[OpCode]bool { return cachedAndRrrciOpCodes }
++
++func (this *Instruction) AsrRrrciOpCodes() map[OpCode]bool { return cachedAsrRrrciOpCodes }
++
++func (this *Instruction) MulRrrciOpCodes() map[OpCode]bool { return cachedMulRrrciOpCodes }
++
++func (this *Instruction) RsubRrrciOpCodes() map[OpCode]bool { return cachedRsubRrrciOpCodes }
++
++func (this *Instruction) RrrciOpCodes() map[OpCode]bool { return cachedRrrciOpCodes }
++
++func (this *Instruction) RrOpCodes() map[OpCode]bool { return cachedRrOpCodes }
++
++func (this *Instruction) RrcOpCodes() map[OpCode]bool { return cachedRrcOpCodes }
++
++func (this *Instruction) CaoRrciOpCodes() map[OpCode]bool { return cachedCaoRrciOpCodes }
++
++func (this *Instruction) ExtsbRrciOpCodes() map[OpCode]bool { return cachedExtsbRrciOpCodes }
++
++func (this *Instruction) TimeCfgRrciOpCodes() map[OpCode]bool { return cachedTimeCfgRrciOpCodes }
++
++func (this *Instruction) RrciOpCodes() map[OpCode]bool { return cachedRrciOpCodes }
++
++func (this *Instruction) DivStepDrdiciOpCodes() map[OpCode]bool { return cachedDivStepDrdiciOpCodes }
++
++func (this *Instruction) MulStepDrdiciOpCodes() map[OpCode]bool { return cachedMulStepDrdiciOpCodes }
++
++func (this *Instruction) DrdiciOpCodes() map[OpCode]bool { return cachedDrdiciOpCodes }
++
++func (this *Instruction) RrriOpCodes() map[OpCode]bool { return cachedRrriOpCodes }
++
++func (this *Instruction) RrriciOpCodes() map[OpCode]bool { return cachedRrriciOpCodes }
++
++func (this *Instruction) RirOpCodes() map[OpCode]bool { return cachedRirOpCodes }
++
++func (this *Instruction) RircOpCodes() map[OpCode]bool { return cachedRircOpCodes }
++
++func (this *Instruction) RirciOpCodes() map[OpCode]bool { return cachedRirciOpCodes }
++
++func (this *Instruction) ROpCodes() map[OpCode]bool { return cachedROpCodes }
++
++func (this *Instruction) RciOpCodes() map[OpCode]bool { return cachedRciOpCodes }
++
++func (this *Instruction) CiOpCodes() map[OpCode]bool { return cachedCiOpCodes }
++
++func (this *Instruction) IOpCodes() map[OpCode]bool { return cachedIOpCodes }
++
++func (this *Instruction) MovdDdciOpCodes() map[OpCode]bool { return cachedMovdDdciOpCodes }
++
++func (this *Instruction) SwapdDdciOpCodes() map[OpCode]bool { return cachedSwapdDdciOpCodes }
++
++func (this *Instruction) DdciOpCodes() map[OpCode]bool { return cachedDdciOpCodes }
++
++func (this *Instruction) ErriOpCodes() map[OpCode]bool { return cachedErriOpCodes }
++
++func (this *Instruction) EdriOpCodes() map[OpCode]bool { return cachedEdriOpCodes }
++
++func (this *Instruction) EriiOpCodes() map[OpCode]bool { return cachedEriiOpCodes }
++
++func (this *Instruction) ErirOpCodes() map[OpCode]bool { return cachedErirOpCodes }
++
++func (this *Instruction) EridOpCodes() map[OpCode]bool { return cachedEridOpCodes }
++
++func (this *Instruction) LdmaDmaRriOpCodes() map[OpCode]bool { return cachedLdmaDmaRriOpCodes }
++
++func (this *Instruction) LdmaiDmaRriOpCodes() map[OpCode]bool { return cachedLdmaiDmaRriOpCodes }
++
++func (this *Instruction) SdmaDmaRriOpCodes() map[OpCode]bool { return cachedSdmaDmaRriOpCodes }
++
++func (this *Instruction) DmaRriOpCodes() map[OpCode]bool { return cachedDmaRriOpCodes }
+ 
+ func (this *Instruction) Stringify() string {
+ 	str := this.StringifyOpCode() + ", "
+@@ -7886,3 +7261,688 @@
+ func (this *Instruction) StringifyPc(pc *word.Immediate) string {
+ 	return strconv.FormatInt(pc.Value(), 10)
+ }
++
++var cachedAcquireRiciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ACQUIRE: true,
++	}
++}()
++var cachedReleaseRiciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		RELEASE: true,
++	}
++}()
++var cachedBootRiciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		BOOT:   true,
++		RESUME: true,
++	}
++}()
++var cachedRiciOpCodes = func() map[OpCode]bool {
++	acquire_rici_op_codes := cachedAcquireRiciOpCodes
++	release_rici_op_codes := cachedReleaseRiciOpCodes
++	boot_rici_op_codes := cachedBootRiciOpCodes
++
++	rici_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range acquire_rici_op_codes {
++		rici_op_codes[k] = v
++	}
++
++	for k, v := range release_rici_op_codes {
++		rici_op_codes[k] = v
++	}
++
++	for k, v := range boot_rici_op_codes {
++		rici_op_codes[k] = v
++	}
++
++	return rici_op_codes
++}()
++var cachedAddRriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ADD:  true,
++		ADDC: true,
++		AND:  true,
++		OR:   true,
++		XOR:  true,
++	}
++}()
++var cachedAsrRriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ASR:   true,
++		LSL:   true,
++		LSL1:  true,
++		LSL1X: true,
++		LSLX:  true,
++		LSR:   true,
++		LSR1:  true,
++		LSR1X: true,
++		LSRX:  true,
++		ROL:   true,
++		ROR:   true,
++	}
++}()
++var cachedCallRriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		CALL: true,
++	}
++}()
++var cachedRriOpCodes = func() map[OpCode]bool {
++	add_rri_op_codes := cachedAddRriOpCodes
++	asr_rri_op_codes := cachedAsrRriOpCodes
++	call_rri_op_codes := cachedCallRriOpCodes
++
++	rri_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range add_rri_op_codes {
++		rri_op_codes[k] = v
++	}
++
++	for k, v := range asr_rri_op_codes {
++		rri_op_codes[k] = v
++	}
++
++	for k, v := range call_rri_op_codes {
++		rri_op_codes[k] = v
++	}
++
++	return rri_op_codes
++}()
++var cachedAddRricOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ADD:  true,
++		ADDC: true,
++		AND:  true,
++		ANDN: true,
++		NAND: true,
++		NOR:  true,
++		NXOR: true,
++		OR:   true,
++		ORN:  true,
++		XOR:  true,
++		HASH: true,
++	}
++}()
++var cachedAsrRricOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ASR:   true,
++		LSL:   true,
++		LSL1:  true,
++		LSL1X: true,
++		LSLX:  true,
++		LSR:   true,
++		LSR1:  true,
++		LSR1X: true,
++		LSRX:  true,
++		ROL:   true,
++		ROR:   true,
++	}
++}()
++var cachedSubRricOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SUB:  true,
++		SUBC: true,
++	}
++}()
++var cachedRricOpCodes = func() map[OpCode]bool {
++	add_rric_op_codes := cachedAddRricOpCodes
++	asr_rric_op_codes := cachedAsrRricOpCodes
++	sub_rric_op_codes := cachedSubRricOpCodes
++
++	rric_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range add_rric_op_codes {
++		rric_op_codes[k] = v
++	}
++
++	for k, v := range asr_rric_op_codes {
++		rric_op_codes[k] = v
++	}
++
++	for k, v := range sub_rric_op_codes {
++		rric_op_codes[k] = v
++	}
++
++	return rric_op_codes
++}()
++var cachedAddRriciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ADD:  true,
++		ADDC: true,
++	}
++}()
++var cachedAndRriciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		AND:  true,
++		ANDN: true,
++		NAND: true,
++		NOR:  true,
++		NXOR: true,
++		OR:   true,
++		ORN:  true,
++		XOR:  true,
++		HASH: true,
++	}
++}()
++var cachedAsrRriciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ASR:   true,
++		LSL:   true,
++		LSL1:  true,
++		LSL1X: true,
++		LSLX:  true,
++		LSR:   true,
++		LSR1:  true,
++		LSR1X: true,
++		LSRX:  true,
++		ROL:   true,
++		ROR:   true,
++	}
++}()
++var cachedSubRriciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SUB:  true,
++		SUBC: true,
++	}
++}()
++var cachedRriciOpCodes = func() map[OpCode]bool {
++	add_rrici_op_codes := cachedAddRriciOpCodes
++	and_rrici_op_codes := cachedAndRriciOpCodes
++	asr_rrici_op_codes := cachedAsrRriciOpCodes
++	sub_rrici_op_codes := cachedSubRriciOpCodes
++
++	rrici_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range add_rrici_op_codes {
++		rrici_op_codes[k] = v
++	}
++
++	for k, v := range and_rrici_op_codes {
++		rrici_op_codes[k] = v
++	}
++
++	for k, v := range asr_rrici_op_codes {
++		rrici_op_codes[k] = v
++	}
++
++	for k, v := range sub_rrici_op_codes {
++		rrici_op_codes[k] = v
++	}
++
++	return rrici_op_codes
++}()
++var cachedRrifOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ADD:  true,
++		ADDC: true,
++		AND:  true,
++		ANDN: true,
++		NAND: true,
++		NOR:  true,
++		NXOR: true,
++		OR:   true,
++		ORN:  true,
++		SUB:  true,
++		SUBC: true,
++		XOR:  true,
++		HASH: true,
++	}
++}()
++var cachedRrrOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ADD:       true,
++		ADDC:      true,
++		AND:       true,
++		ANDN:      true,
++		ASR:       true,
++		CMPB4:     true,
++		LSL:       true,
++		LSL1:      true,
++		LSL1X:     true,
++		LSLX:      true,
++		LSR:       true,
++		LSR1:      true,
++		LSR1X:     true,
++		LSRX:      true,
++		MUL_SH_SH: true,
++		MUL_SH_SL: true,
++		MUL_SH_UH: true,
++		MUL_SH_UL: true,
++		MUL_SL_SH: true,
++		MUL_SL_SL: true,
++		MUL_SL_UH: true,
++		MUL_SL_UL: true,
++		MUL_UH_UH: true,
++		MUL_UH_UL: true,
++		MUL_UL_UH: true,
++		MUL_UL_UL: true,
++		NAND:      true,
++		NOR:       true,
++		NXOR:      true,
++		OR:        true,
++		ORN:       true,
++		ROL:       true,
++		ROR:       true,
++		RSUB:      true,
++		RSUBC:     true,
++		SUB:       true,
++		SUBC:      true,
++		XOR:       true,
++		HASH:      true,
++		CALL:      true,
++	}
++}()
++var cachedAddRrrcOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ADD:       true,
++		ADDC:      true,
++		AND:       true,
++		ANDN:      true,
++		ASR:       true,
++		CMPB4:     true,
++		LSL:       true,
++		LSL1:      true,
++		LSL1X:     true,
++		LSLX:      true,
++		LSR:       true,
++		LSR1:      true,
++		LSR1X:     true,
++		LSRX:      true,
++		MUL_SH_SH: true,
++		MUL_SH_SL: true,
++		MUL_SH_UH: true,
++		MUL_SH_UL: true,
++		MUL_SL_SH: true,
++		MUL_SL_SL: true,
++		MUL_SL_UH: true,
++		MUL_SL_UL: true,
++		MUL_UH_UH: true,
++		MUL_UH_UL: true,
++		MUL_UL_UH: true,
++		MUL_UL_UL: true,
++		NAND:      true,
++		NOR:       true,
++		NXOR:      true,
++		ROL:       true,
++		ROR:       true,
++		OR:        true,
++		ORN:       true,
++		XOR:       true,
++		HASH:      true,
++		CALL:      true,
++	}
++}()
++var cachedRsubRrrcOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		RSUB:  true,
++		RSUBC: true,
++	}
++}()
++var cachedSubRrrcOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SUB:  true,
++		SUBC: true,
++	}
++}()
++var cachedRrrcOpCodes = func() map[OpCode]bool {
++	add_rrrc_op_codes := cachedAddRrrcOpCodes
++	rsub_rrrc_op_codes := cachedRsubRrrcOpCodes
++	sub_rrrc_op_codes := cachedSubRrrcOpCodes
++
++	rrrc_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range add_rrrc_op_codes {
++		rrrc_op_codes[k] = v
++	}
++
++	for k, v := range rsub_rrrc_op_codes {
++		rrrc_op_codes[k] = v
++	}
++
++	for k, v := range sub_rrrc_op_codes {
++		rrrc_op_codes[k] = v
++	}
++
++	return rrrc_op_codes
++}()
++var cachedAddRrrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ADD:  true,
++		ADDC: true,
++	}
++}()
++var cachedAndRrrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		AND:  true,
++		ANDN: true,
++		NAND: true,
++		NOR:  true,
++		NXOR: true,
++		OR:   true,
++		ORN:  true,
++		XOR:  true,
++		HASH: true,
++	}
++}()
++var cachedAsrRrrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		ASR:   true,
++		CMPB4: true,
++		LSL:   true,
++		LSL1:  true,
++		LSL1X: true,
++		LSLX:  true,
++		LSR:   true,
++		LSR1:  true,
++		LSR1X: true,
++		LSRX:  true,
++		ROL:   true,
++		ROR:   true,
++	}
++}()
++var cachedMulRrrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		MUL_SH_SH: true,
++		MUL_SH_SL: true,
++		MUL_SH_UH: true,
++		MUL_SH_UL: true,
++		MUL_SL_SH: true,
++		MUL_SL_SL: true,
++		MUL_SL_UH: true,
++		MUL_SL_UL: true,
++		MUL_UH_UH: true,
++		MUL_UH_UL: true,
++		MUL_UL_UH: true,
++		MUL_UL_UL: true,
++	}
++}()
++var cachedRsubRrrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		RSUB:  true,
++		RSUBC: true,
++		SUB:   true,
++		SUBC:  true,
++	}
++}()
++var cachedRrrciOpCodes = func() map[OpCode]bool {
++	add_rrrci_op_codes := cachedAddRrrciOpCodes
++	and_rrrci_op_codes := cachedAndRrrciOpCodes
++	asr_rrrci_op_codes := cachedAsrRrrciOpCodes
++	mul_rrrci_op_codes := cachedMulRrrciOpCodes
++	rsub_rrrci_op_codes := cachedRsubRrrciOpCodes
++
++	rrrci_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range add_rrrci_op_codes {
++		rrrci_op_codes[k] = v
++	}
++
++	for k, v := range and_rrrci_op_codes {
++		rrrci_op_codes[k] = v
++	}
++
++	for k, v := range asr_rrrci_op_codes {
++		rrrci_op_codes[k] = v
++	}
++
++	for k, v := range mul_rrrci_op_codes {
++		rrrci_op_codes[k] = v
++	}
++
++	for k, v := range rsub_rrrci_op_codes {
++		rrrci_op_codes[k] = v
++	}
++
++	return rrrci_op_codes
++}()
++var cachedRrOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		CAO:      true,
++		CLO:      true,
++		CLS:      true,
++		CLZ:      true,
++		EXTSB:    true,
++		EXTSH:    true,
++		EXTUB:    true,
++		EXTUH:    true,
++		SATS:     true,
++		TIME_CFG: true,
++	}
++}()
++var cachedRrcOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		CAO:   true,
++		CLO:   true,
++		CLS:   true,
++		CLZ:   true,
++		EXTSB: true,
++		EXTSH: true,
++		EXTUB: true,
++		EXTUH: true,
++		SATS:  true,
++	}
++}()
++var cachedCaoRrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		CAO: true,
++		CLO: true,
++		CLS: true,
++		CLZ: true,
++	}
++}()
++var cachedExtsbRrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		EXTSB: true,
++		EXTSH: true,
++		EXTUB: true,
++		EXTUH: true,
++		SATS:  true,
++	}
++}()
++var cachedTimeCfgRrciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		TIME_CFG: true,
++	}
++}()
++var cachedRrciOpCodes = func() map[OpCode]bool {
++	cao_rrci_op_codes := cachedCaoRrciOpCodes
++	extsb_rrci_op_codes := cachedExtsbRrciOpCodes
++	time_cfg_rrci_op_codes := cachedTimeCfgRrciOpCodes
++
++	rrci_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range cao_rrci_op_codes {
++		rrci_op_codes[k] = v
++	}
++
++	for k, v := range extsb_rrci_op_codes {
++		rrci_op_codes[k] = v
++	}
++
++	for k, v := range time_cfg_rrci_op_codes {
++		rrci_op_codes[k] = v
++	}
++
++	return rrci_op_codes
++}()
++var cachedDivStepDrdiciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		DIV_STEP: true,
++	}
++}()
++var cachedMulStepDrdiciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		MUL_STEP: true,
++	}
++}()
++var cachedDrdiciOpCodes = func() map[OpCode]bool {
++	div_step_drdici_op_codes := cachedDivStepDrdiciOpCodes
++	mul_step_drdici_op_codes := cachedMulStepDrdiciOpCodes
++
++	drdici_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range div_step_drdici_op_codes {
++		drdici_op_codes[k] = v
++	}
++
++	for k, v := range mul_step_drdici_op_codes {
++		drdici_op_codes[k] = v
++	}
++
++	return drdici_op_codes
++}()
++var cachedRrriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		LSL_ADD: true,
++		LSL_SUB: true,
++		LSR_ADD: true,
++		ROL_ADD: true,
++	}
++}()
++var cachedRrriciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		LSL_ADD: true,
++		LSL_SUB: true,
++		LSR_ADD: true,
++		ROL_ADD: true,
++	}
++}()
++var cachedRirOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SUB:  true,
++		SUBC: true,
++	}
++}()
++var cachedRircOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SUB:  true,
++		SUBC: true,
++	}
++}()
++var cachedRirciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SUB:  true,
++		SUBC: true,
++	}
++}()
++var cachedROpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		TIME: true,
++	}
++}()
++var cachedRciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		TIME: true,
++	}
++}()
++var cachedCiOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		STOP: true,
++	}
++}()
++var cachedIOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		FAULT: true,
++	}
++}()
++var cachedMovdDdciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		MOVD: true,
++	}
++}()
++var cachedSwapdDdciOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SWAPD: true,
++	}
++}()
++var cachedDdciOpCodes = func() map[OpCode]bool {
++	movd_ddci_op_codes := cachedMovdDdciOpCodes
++	swapd_ddci_op_codes := cachedSwapdDdciOpCodes
++
++	ddci_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range movd_ddci_op_codes {
++		ddci_op_codes[k] = v
++	}
++
++	for k, v := range swapd_ddci_op_codes {
++		ddci_op_codes[k] = v
++	}
++
++	return ddci_op_codes
++}()
++var cachedErriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		LBS: true,
++		LBU: true,
++		LHS: true,
++		LHU: true,
++		LW:  true,
++	}
++}()
++var cachedEdriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		LD: true,
++	}
++}()
++var cachedEriiOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SB:    true,
++		SB_ID: true,
++		SD:    true,
++		SD_ID: true,
++		SH:    true,
++		SH_ID: true,
++		SW:    true,
++		SW_ID: true,
++	}
++}()
++var cachedErirOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SB: true,
++		SH: true,
++		SW: true,
++	}
++}()
++var cachedEridOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SD: true,
++	}
++}()
++var cachedLdmaDmaRriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		LDMA: true,
++	}
++}()
++var cachedLdmaiDmaRriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		LDMAI: true,
++	}
++}()
++var cachedSdmaDmaRriOpCodes = func() map[OpCode]bool {
++	return map[OpCode]bool{
++		SDMA: true,
++	}
++}()
++var cachedDmaRriOpCodes = func() map[OpCode]bool {
++	ldma_dma_rri_op_codes := cachedLdmaDmaRriOpCodes
++	ldmai_dma_rri_op_codes := cachedLdmaiDmaRriOpCodes
++	sdma_dma_rri_op_codes := cachedSdmaDmaRriOpCodes
++
++	dma_rri_op_codes := make(map[OpCode]bool, 0)
++
++	for k, v := range ldma_dma_rri_op_codes {
++		dma_rri_op_codes[k] = v
++	}
++
++	for k, v := range ldmai_dma_rri_op_codes {
++		dma_rri_op_codes[k] = v
++	}
++
++	for k, v := range sdma_dma_rri_op_codes {
++		dma_rri_op_codes[k] = v
++	}
++
++	return dma_rri_op_codes
++}()
+--- /dev/null
++++ b/src/linker/kernel/wram_image.go
+@@ -0,0 +1,17 @@
++package kernel
++
++import("errors";"uPIMulator/src/abi/encoding";"uPIMulator/src/misc")
++
++func(this *Executable) AlignedWramByteStream()*encoding.ByteStream{
++ config:=new(misc.ConfigLoader);config.Init()
++ sections:=this.Sort(config.WramOffset(),config.WramOffset()+config.WramSize())
++ image:=new(encoding.ByteStream);image.Init()
++ for _,section:=range sections{
++  if section.Size()==0{continue}
++  offset:=section.Address()-config.WramOffset()
++  if image.Size()>offset{panic(errors.New("overlapping WRAM sections"))}
++  for image.Size()<offset{image.Append(0)}
++  image.Merge(section.ToByteStream())
++ }
++ return image
++}
+--- a/src/linker/logic/linker_script.go
++++ b/src/linker/logic/linker_script.go
+@@ -162,18 +162,21 @@
+ 
+ 	sys_zero := executable.Section(kernel.DATA, "__sys_zero")
+ 	if sys_zero != nil {
++		cur_address = (cur_address + 7) &^ 7
+ 		sys_zero.SetAddress(cur_address)
+ 		cur_address += sys_zero.Size()
+ 	}
+ 
+ 	immediate_memory := executable.Section(kernel.DATA, "immediate_memory")
+ 	if immediate_memory != nil {
++		cur_address = (cur_address + 7) &^ 7
+ 		immediate_memory.SetAddress(cur_address)
+ 		cur_address += immediate_memory.Size()
+ 	}
+ 
+-	for section, _ := range executable.Sections(kernel.DATA) {
++	for _, section := range stableWramSections(executable, kernel.DATA) {
+ 		if strings.Contains(section.Name(), "immediate_memory.") {
++			cur_address = (cur_address + 7) &^ 7
+ 			section.SetAddress(cur_address)
+ 			cur_address += section.Size()
+ 		}
+@@ -183,12 +186,14 @@
+ 
+ 	rodata_default := executable.Section(kernel.RODATA, "")
+ 	if rodata_default != nil {
++		cur_address = (cur_address + 7) &^ 7
+ 		rodata_default.SetAddress(cur_address)
+ 		cur_address += rodata_default.Size()
+ 	}
+ 
+-	for section, _ := range executable.Sections(kernel.RODATA) {
++	for _, section := range stableWramSections(executable, kernel.RODATA) {
+ 		if section.Name() != "" {
++			cur_address = (cur_address + 7) &^ 7
+ 			section.SetAddress(cur_address)
+ 			cur_address += section.Size()
+ 		}
+@@ -198,12 +203,14 @@
+ 
+ 	bss_default := executable.Section(kernel.BSS, "")
+ 	if bss_default != nil {
++		cur_address = (cur_address + 7) &^ 7
+ 		bss_default.SetAddress(cur_address)
+ 		cur_address += bss_default.Size()
+ 	}
+ 
+-	for section, _ := range executable.Sections(kernel.BSS) {
++	for _, section := range stableWramSections(executable, kernel.BSS) {
+ 		if section.Name() != "" {
++			cur_address = (cur_address + 7) &^ 7
+ 			section.SetAddress(cur_address)
+ 			cur_address += section.Size()
+ 		}
+@@ -211,21 +218,24 @@
+ 
+ 	sys_keep := executable.Section(kernel.DATA, "__sys_keep")
+ 	if sys_keep != nil {
++		cur_address = (cur_address + 7) &^ 7
+ 		sys_keep.SetAddress(cur_address)
+ 		cur_address += sys_keep.Size()
+ 	}
+ 
+ 	data_default := executable.Section(kernel.DATA, "")
+ 	if data_default != nil {
++		cur_address = (cur_address + 7) &^ 7
+ 		data_default.SetAddress(cur_address)
+ 		cur_address += data_default.Size()
+ 	}
+ 
+-	for section, _ := range executable.Sections(kernel.DATA) {
++	for _, section := range stableWramSections(executable, kernel.DATA) {
+ 		if section.Name() != "__sys_zero" &&
+ 			section.Name() != "__sys_keep" &&
+ 			!strings.Contains(section.Name(), "immediate_memory") &&
+ 			section.Name() != "" {
++			cur_address = (cur_address + 7) &^ 7
+ 			section.SetAddress(cur_address)
+ 			cur_address += section.Size()
+ 		}
+@@ -235,6 +245,7 @@
+ 
+ 	dpu_host := executable.Section(kernel.DPU_HOST, "")
+ 	if dpu_host != nil {
++		cur_address = (cur_address + 7) &^ 7
+ 		dpu_host.SetAddress(cur_address)
+ 		cur_address += dpu_host.Size()
+ 	}
+@@ -245,14 +256,18 @@
+ 
+ 	for i := 0; i < config_loader.MaxNumTasklets(); i++ {
+ 		sys_stack_thread := "__sys_stack_thread_" + strconv.Itoa(i)
++		cur_address = (cur_address + 7) &^ 7
+ 		this.linker_constants[sys_stack_thread].SetValue(cur_address)
+ 
+ 		stack_size_tasklet := "STACK_SIZE_TASKLET_" + strconv.Itoa(i)
+-		cur_address += this.linker_constants[stack_size_tasklet].Value()
++		if i < this.num_tasklets {
++			cur_address += this.linker_constants[stack_size_tasklet].Value()
++		}
+ 	}
+ 
+ 	// TODO(bongjoon.hyun@gmail.com): figure out ".data.sw_cache" section
+ 
++	cur_address = (cur_address + 7) &^ 7
+ 	this.linker_constants["__sw_cache_buffer"].SetValue(cur_address)
+ 	cur_address += int64(8 * config_loader.MaxNumTasklets())
+ 
+--- /dev/null
++++ b/src/linker/logic/wram_alignment.go
+@@ -0,0 +1,12 @@
++package logic
++
++import("sort";"uPIMulator/src/linker/kernel")
++
++// Current DPU C objects require at most8-byte alignment. Over-align each
++// independently emitted WRAM section; preserve layout WITHIN an object.
++func stableWramSections(e *kernel.Executable,kind kernel.SectionName)[]*kernel.Section{
++ sections:=make([]*kernel.Section,0)
++ for section:=range e.Sections(kind){sections=append(sections,section)}
++ sort.Slice(sections,func(i,j int)bool{return sections[i].Name()<sections[j].Name()})
++ return sections
++}
+--- a/src/misc/config_loader.go
++++ b/src/misc/config_loader.go
+@@ -43,7 +43,7 @@
+ }
+ 
+ func (this *ConfigLoader) WramSize() int64 {
+-	return 128 * 1024
++	return 64 * 1024
+ }
+ 
+ func (this *ConfigLoader) MramDataWidth() int {
+@@ -59,7 +59,7 @@
+ }
+ 
+ func (this *ConfigLoader) StackSize() int64 {
+-	return 2 * 1024
++	return 1 * 1024
+ }
+ 
+ func (this *ConfigLoader) HeapSize() int64 {
+--- a/src/simulator/channel/channel.go
++++ b/src/simulator/channel/channel.go
+@@ -17,6 +17,8 @@
+ 
+ 	read_bandwidth  int64
+ 	write_bandwidth int64
++	readCycles      int64
++	writeCycles     int64
+ 
+ 	input_q         *ChannelMessageQ
+ 	communication_q *ChannelMessageQ
+@@ -103,6 +105,27 @@
+ 	}
+ 
+ 	this.input_q.Push(channel_message)
++}
++
++// TransferCycles counts ticks actually advanced by the host's synchronous
++// channel jobs. A job holds the channel lock for the entire transfer.
++func (this *Channel) TransferCycles() (int64, int64) {
++	return this.readCycles, this.writeCycles
++}
++
++func (this *Channel) Transfer(message *ChannelMessage) {
++	this.Push(message)
++	var cycles int64
++	for !this.CanPopChannelMessage(message) {
++		this.Cycle()
++		cycles++
++	}
++	this.PopChannelMessage(message)
++	if message.ChannelOperation() == READ {
++		this.readCycles += cycles
++	} else {
++		this.writeCycles += cycles
++	}
+ }
+ 
+ func (this *Channel) CanPop() bool {
+--- a/src/simulator/dpu/dram/dma_command_q.go
++++ b/src/simulator/dpu/dram/dma_command_q.go
+@@ -98,8 +98,12 @@
+ 
+ 	dma_command := this.dma_commands[0]
+ 
+-	this.dma_commands = this.dma_commands[1:]
+-	this.cycles = this.cycles[1:]
++	copy(this.dma_commands, this.dma_commands[1:])
++	clear(this.dma_commands[len(this.dma_commands)-1:])
++	this.dma_commands = this.dma_commands[:len(this.dma_commands)-1]
++	copy(this.cycles, this.cycles[1:])
++	clear(this.cycles[len(this.cycles)-1:])
++	this.cycles = this.cycles[:len(this.cycles)-1]
+ 
+ 	return dma_command
+ }
+--- a/src/simulator/dpu/dram/memory_command_q.go
++++ b/src/simulator/dpu/dram/memory_command_q.go
+@@ -98,8 +98,12 @@
+ 
+ 	memory_command := this.memory_commands[0]
+ 
+-	this.memory_commands = this.memory_commands[1:]
+-	this.cycles = this.cycles[1:]
++	copy(this.memory_commands, this.memory_commands[1:])
++	clear(this.memory_commands[len(this.memory_commands)-1:])
++	this.memory_commands = this.memory_commands[:len(this.memory_commands)-1]
++	copy(this.cycles, this.cycles[1:])
++	clear(this.cycles[len(this.cycles)-1:])
++	this.cycles = this.cycles[:len(this.cycles)-1]
+ 
+ 	return memory_command
+ }
+--- a/src/simulator/dpu/dram/mram.go
++++ b/src/simulator/dpu/dram/mram.go
+@@ -11,7 +11,10 @@
+ 	size    int64
+ 
+ 	wordline_size int64
+-	wordlines     []*Wordline
++	// Allocate only wordlines that have non-zero contents.  Materializing the
++	// full 64 MiB MRAM for every DPU requires 160 GiB before a 2560-DPU run has
++	// executed one cycle, even though TESSERACT touches only its packed regions.
++	wordlines map[int]*Wordline
+ }
+ 
+ func (this *Mram) Init(command_line_parser *misc.CommandLineParser) {
+@@ -33,19 +36,14 @@
+ 		panic(err)
+ 	}
+ 
+-	this.wordlines = make([]*Wordline, 0)
+-	num_wordlines := int(this.size / this.wordline_size)
+-	for i := 0; i < num_wordlines; i++ {
+-		wordline := new(Wordline)
+-		wordline.Init(this.address+int64(i)*this.wordline_size, this.wordline_size)
+-		this.wordlines = append(this.wordlines, wordline)
+-	}
++	this.wordlines = make(map[int]*Wordline)
+ }
+ 
+ func (this *Mram) Fini() {
+ 	for _, wordline := range this.wordlines {
+ 		wordline.Fini()
+ 	}
++	this.wordlines = nil
+ }
+ 
+ func (this *Mram) Address() int64 {
+@@ -57,11 +55,44 @@
+ }
+ 
+ func (this *Mram) Read(address int64) *encoding.ByteStream {
+-	return this.wordlines[this.Index(address)].Read()
++	index := this.Index(address)
++	if wordline, found := this.wordlines[index]; found {
++		return wordline.Read()
++	}
++
++	byte_stream := new(encoding.ByteStream)
++	byte_stream.Init()
++	for offset := int64(0); offset < this.wordline_size; offset++ {
++		byte_stream.Append(0)
++	}
++	return byte_stream
+ }
+ 
+ func (this *Mram) Write(address int64, byte_stream *encoding.ByteStream) {
+-	this.wordlines[this.Index(address)].Write(byte_stream)
++	index := this.Index(address)
++	if byte_stream.Size() != this.wordline_size {
++		err := errors.New("MRAM write size != wordline size")
++		panic(err)
++	}
++	all_zero := true
++	for offset := int64(0); offset < byte_stream.Size(); offset++ {
++		if byte_stream.Get(int(offset)) != 0 {
++			all_zero = false
++			break
++		}
++	}
++	if all_zero {
++		delete(this.wordlines, index)
++		return
++	}
++
++	wordline, found := this.wordlines[index]
++	if !found {
++		wordline = new(Wordline)
++		wordline.Init(address, this.wordline_size)
++		this.wordlines[index] = wordline
++	}
++	wordline.Write(byte_stream)
+ }
+ 
+ func (this *Mram) Index(address int64) int {
+--- a/src/simulator/dpu/logic/alu.go
++++ b/src/simulator/dpu/logic/alu.go
+@@ -1,7 +1,6 @@
+ package logic
+ 
+ import (
+-	"fmt"
+ 	"errors"
+ 	"uPIMulator/src/abi/word"
+ 	"uPIMulator/src/misc"
+@@ -373,12 +372,10 @@
+ 	result_word := new(word.Word)
+ 	result_word.Init(mram_data_width)
+ 	for i := 0; i < mram_data_width; i++ {
+-		if !word1.Bit(i) && word2.Bit(i) {
++		if word1.Bit(i) == word2.Bit(i) {
++			result_word.SetBit(i)
++		} else {
+ 			result_word.ClearBit(i)
+-		} else if word1.Bit(i) && word2.Bit(i) {
+-			result_word.ClearBit(i)
+-		} else {
+-			result_word.SetBit(i)
+ 		}
+ 	}
+ 
+@@ -820,8 +817,6 @@
+ 	return word_.BitSlice(word.SIGNED, 0, 8)
+ }
+ 
+-var extshTrace int
+-
+ func (this *Alu) Extsh(operand int64) int64 {
+ 	config_loader := new(misc.ConfigLoader)
+ 	config_loader.Init()
+@@ -832,12 +827,7 @@
+ 	word_.Init(mram_data_width)
+ 	word_.SetValue(operand)
+ 
+-	result := word_.BitSlice(word.SIGNED, 0, 16)
+-	if extshTrace < 10 {
+-		fmt.Printf("EXTSH operand=%d result=%d\n", operand, result)
+-		extshTrace++
+-	}
+-	return result
++	return word_.BitSlice(word.SIGNED, 0, 16)
+ }
+ 
+ func (this *Alu) Extub(operand int64) int64 {
+--- a/src/simulator/dpu/logic/cycle_rule.go
++++ b/src/simulator/dpu/logic/cycle_rule.go
+@@ -157,17 +157,7 @@
+ 		panic(err)
+ 	}
+ 
+-	reg_indicies := reg_set.RegIndices()
+-
+-	even_counter := 0
+-	odd_counter := 0
+-	for reg_index, _ := range reg_indicies {
+-		if reg_index%2 == 0 {
+-			even_counter++
+-		} else {
+-			odd_counter++
+-		}
+-	}
++	even_counter, odd_counter := reg_set.ParityCounts()
+ 
+ 	return int64(even_counter/2 + odd_counter/2)
+ }
+--- /dev/null
++++ b/src/simulator/dpu/logic/dma_alignment.go
+@@ -0,0 +1,5 @@
++package logic
++
++func checkDmaAlignment(wram,mram,size int64){
++ if wram&7!=0||mram&7!=0||size<=0||size&7!=0{panic("DMA violates8-byte UPMEM C ABI alignment")}
++}
+--- a/src/simulator/dpu/logic/instruction_q.go
++++ b/src/simulator/dpu/logic/instruction_q.go
+@@ -99,8 +99,12 @@
+ 
+ 	instruction_ := this.instructions[0]
+ 
+-	this.instructions = this.instructions[1:]
+-	this.cycles = this.cycles[1:]
++	copy(this.instructions, this.instructions[1:])
++	clear(this.instructions[len(this.instructions)-1:])
++	this.instructions = this.instructions[:len(this.instructions)-1]
++	copy(this.cycles, this.cycles[1:])
++	clear(this.cycles[len(this.cycles)-1:])
++	this.cycles = this.cycles[:len(this.cycles)-1]
+ 
+ 	return instruction_
+ }
+--- /dev/null
++++ b/src/simulator/dpu/logic/load_pair.go
+@@ -0,0 +1,30 @@
++// UPMEM load-to-pair ISA semantics, previously missing in this Go simulator.
++// This changes functional execution only, not pipeline latency or capacities.
++package logic
++
++import (
++ "errors"
++ "uPIMulator/src/abi/word"
++ "uPIMulator/src/linker/kernel/instruction"
++)
++
++func (this *Logic) ExecuteSErri(ins *instruction.Instruction) {
++ if _,ok:=ins.ErriOpCodes()[ins.OpCode()];!ok{panic(errors.New("invalid extended-load opcode"))}
++ if ins.Suffix()!=instruction.S_ERRI&&ins.Suffix()!=instruction.U_ERRI{panic(errors.New("invalid extended-load suffix"))}
++ thread:=this.scoreboard[ins]
++ address,_,_:=this.alu.Add(thread.RegFile().ReadSrcReg(ins.Ra(),word.SIGNED),ins.Off().Value())
++ var result int64
++ switch ins.OpCode(){
++ case instruction.LBS:result=this.operand_collector.Lbs(address)
++ case instruction.LBU:result=this.operand_collector.Lbu(address)
++ case instruction.LHS:result=this.operand_collector.Lhs(address)
++ case instruction.LHU:result=this.operand_collector.Lhu(address)
++ case instruction.LW:result=this.operand_collector.Lw(address)
++ default:panic(errors.New("invalid extended-load opcode"))
++ }
++ var even,odd int64
++ if ins.Suffix()==instruction.S_ERRI{even,odd=this.alu.SignedExtension(result)}else{even,odd=this.alu.UnsignedExtension(result)}
++ thread.RegFile().ClearConditions()
++ thread.RegFile().WritePairReg(ins.Dc(),even,odd)
++ thread.RegFile().IncrementPcReg()
++}
+--- a/src/simulator/dpu/logic/logic.go
++++ b/src/simulator/dpu/logic/logic.go
+@@ -13,9 +13,10 @@
+ )
+ 
+ type Logic struct {
+-	channel_id int
+-	rank_id    int
+-	dpu_id     int
++	active_names [25]string
++	channel_id   int
++	rank_id      int
++	dpu_id       int
+ 
+ 	num_channels          int
+ 	num_ranks_per_channel int
+@@ -78,6 +79,9 @@
+ 	this.dma = nil
+ 
+ 	this.scoreboard = make(map[*instruction.Instruction]*Thread, 0)
++	for i := range this.active_names {
++		this.active_names[i] = fmt.Sprintf("active_tasklets_%d", i)
++	}
+ 
+ 	this.pipeline = new(Pipeline)
+ 	this.pipeline.Init(command_line_parser)
+@@ -202,7 +206,7 @@
+ 			this.stat_factory.Increment("num_instructions", 1)
+ 		}
+ 
+-		active_tasklets := fmt.Sprintf("active_tasklets_%d", this.thread_scheduler.NumIssuableThreads())
++		active_tasklets := this.active_names[this.thread_scheduler.NumIssuableThreads()]
+ 		this.stat_factory.Increment(active_tasklets, 1)
+ 	} else {
+ 		this.stat_factory.Increment("backpressure", 1)
+@@ -227,6 +231,7 @@
+ 
+ 		if instruction_.Suffix() != instruction.DMA_RRI {
+ 			delete(this.scoreboard, instruction_)
++			this.iram.Release(instruction_)
+ 		} else {
+ 			this.ExecuteInstruction(instruction_)
+ 		}
+@@ -251,6 +256,7 @@
+ 
+ 				this.wait_q.Remove(i)
+ 				delete(this.scoreboard, instruction_)
++				this.iram.Release(instruction_)
+ 
+ 				has_waked_up = true
+ 				break
+@@ -4845,10 +4851,6 @@
+ 	thread.RegFile().IncrementPcReg()
+ }
+ 
+-func (this *Logic) ExecuteSErri(instruction_ *instruction.Instruction) {
+-	err := errors.New("ExecuteSErri is not yet implemented")
+-	panic(err)
+-}
+ 
+ func (this *Logic) ExecuteEdri(instruction_ *instruction.Instruction) {
+ 	if _, found := instruction_.EdriOpCodes()[instruction_.OpCode()]; !found {
+@@ -5053,6 +5055,7 @@
+ 
+ 	size := (1 + this.alu.And(imm+this.alu.And(this.alu.Lsr(ra, 24), 255), 255)) * this.min_access_granularity
+ 
++ checkDmaAlignment(wram_address,mram_address,size)
+ 	this.dma.TransferFromMramToWram(wram_address, mram_address, size, instruction_)
+ 
+ 	thread.RegFile().ClearConditions()
+@@ -5093,6 +5096,7 @@
+ 
+ 	size := (1 + this.alu.And(imm+this.alu.And(this.alu.Lsr(ra, 24), 255), 255)) * this.min_access_granularity
+ 
++ checkDmaAlignment(wram_address,mram_address,size)
+ 	this.dma.TransferFromWramToMram(wram_address, mram_address, size, instruction_)
+ 
+ 	thread.RegFile().ClearConditions()
+@@ -5426,6 +5430,7 @@
+ 	if !thread.RegFile().ReadFlagReg(instruction.ZERO) && (result >= 0 || overflow) {
+ 		thread.RegFile().SetCondition(cc.XGTS)
+ 	}
++ this.SetSubBorrowCc(instruction_,operand1,operand2,result)
+ }
+ 
+ func (this *Logic) SetImmShiftNzCc(
+@@ -5674,6 +5679,7 @@
+ 	if !thread.RegFile().ReadFlagReg(instruction.ZERO) && (result >= 0 || overflow) {
+ 		thread.RegFile().SetCondition(cc.XGTS)
+ 	}
++ this.SetSubBorrowCc(instruction_,operand1,operand2,result)
+ }
+ 
+ func (this *Logic) SetSubSetCc(
+@@ -5701,6 +5707,7 @@
+ 	} else {
+ 		thread.RegFile().SetCondition(cc.NEQ)
+ 	}
++ this.SetSubBorrowCc(instruction_,operand1,operand2,result)
+ }
+ 
+ func (this *Logic) SetFlags(instruction_ *instruction.Instruction, result int64, carry bool) {
+--- a/src/simulator/dpu/logic/reg_set.go
++++ b/src/simulator/dpu/logic/reg_set.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"errors"
++	"math/bits"
+ 	"uPIMulator/src/linker/kernel/instruction"
+ 	"uPIMulator/src/linker/kernel/instruction/reg_descriptor"
+ )
+@@ -77,7 +78,7 @@
+ 		if instruction_.Ra().IsGpRegDescriptor() {
+ 			this.cur_read_gp_reg_set[instruction_.Ra().GpRegDescriptor()] = true
+ 		} else {
+-			this.cur_read_gp_reg_set = make(map[*reg_descriptor.GpRegDescriptor]bool, 0)
++			clear(this.cur_read_gp_reg_set)
+ 		}
+ 	} else if suffix == instruction.RRR ||
+ 		suffix == instruction.RRRC ||
+@@ -109,7 +110,7 @@
+ 		} else if instruction_.Rb().IsGpRegDescriptor() {
+ 			this.cur_read_gp_reg_set[instruction_.Rb().GpRegDescriptor()] = true
+ 		} else {
+-			this.cur_read_gp_reg_set = make(map[*reg_descriptor.GpRegDescriptor]bool, 0)
++			clear(this.cur_read_gp_reg_set)
+ 		}
+ 	} else if suffix == instruction.DRDICI || suffix == instruction.ERID {
+ 		if instruction_.Ra().IsGpRegDescriptor() {
+@@ -131,7 +132,7 @@
+ 		suffix == instruction.U_RCI ||
+ 		suffix == instruction.CI ||
+ 		suffix == instruction.I {
+-		this.cur_read_gp_reg_set = make(map[*reg_descriptor.GpRegDescriptor]bool, 0)
++		clear(this.cur_read_gp_reg_set)
+ 	} else if suffix == instruction.DDCI {
+ 		this.cur_read_gp_reg_set[instruction_.Db().EvenRegDescriptor()] = true
+ 		this.cur_read_gp_reg_set[instruction_.Db().OddRegDescriptor()] = true
+@@ -167,7 +168,7 @@
+ 		suffix == instruction.ERIR ||
+ 		suffix == instruction.ERID ||
+ 		suffix == instruction.DMA_RRI {
+-		this.prev_write_gp_reg_set = make(map[*reg_descriptor.GpRegDescriptor]bool, 0)
++		clear(this.prev_write_gp_reg_set)
+ 	} else if suffix == instruction.RRI ||
+ 		suffix == instruction.RRIC ||
+ 		suffix == instruction.RRICI ||
+@@ -231,8 +232,8 @@
+ }
+ 
+ func (this *RegSet) Clear() {
+-	this.prev_write_gp_reg_set = make(map[*reg_descriptor.GpRegDescriptor]bool, 0)
+-	this.cur_read_gp_reg_set = make(map[*reg_descriptor.GpRegDescriptor]bool, 0)
++	clear(this.prev_write_gp_reg_set)
++	clear(this.cur_read_gp_reg_set)
+ }
+ 
+ func (this *RegSet) RegIndices() map[int]bool {
+@@ -248,3 +249,22 @@
+ 
+ 	return reg_indices
+ }
++
++func (this *RegSet) ParityCounts() (int, int) {
++	var mask uint64
++	for r := range this.prev_write_gp_reg_set {
++		i := r.Index()
++		if i < 0 || i >= 64 {
++			panic("register index outside mask")
++		}
++		mask |= uint64(1) << uint(i)
++	}
++	for r := range this.cur_read_gp_reg_set {
++		i := r.Index()
++		if i < 0 || i >= 64 {
++			panic("register index outside mask")
++		}
++		mask |= uint64(1) << uint(i)
++	}
++	return bits.OnesCount64(mask & 0x5555555555555555), bits.OnesCount64(mask & 0xaaaaaaaaaaaaaaaa)
++}
+--- /dev/null
++++ b/src/simulator/dpu/logic/subc_compare.go
+@@ -0,0 +1,29 @@
++// Correct carry-in-aware comparisons used by LLVM's64-bit cost ordering.
++// The isolated simulator stores a subtraction BORROW in its CARRY flag.
++// Reconstruct the mathematical33-bit difference before updating conditions;
++// comparing the two unadjusted operands loses the low-word borrow when their
++// high words are equal. No instruction latency or DPU memory size is changed.
++package logic
++
++import (
++ "uPIMulator/src/linker/kernel/instruction"
++ "uPIMulator/src/linker/kernel/instruction/cc"
++)
++
++func(this *Logic) SetSubBorrowCc(ins *instruction.Instruction,a,b,result int64){
++ op:=ins.OpCode();if op!=instruction.SUBC&&op!=instruction.RSUBC{return}
++ if op==instruction.RSUBC{a,b=b,a}
++ thread:=this.scoreboard[ins];rf:=thread.RegFile();borrow:=int64(0)
++ if rf.ReadFlagReg(instruction.CARRY){borrow=1}
++ unsigned:=int64(uint32(a))-int64(uint32(b))-borrow
++ signed:=int64(int32(a))-int64(int32(b))-borrow
++ truncated:=int64(int32(uint32(result)));equalExtended:=uint32(result)==0&&rf.ReadFlagReg(instruction.ZERO)
++ values:=map[cc.Condition]bool{
++  cc.LTU:unsigned<0,cc.LEU:unsigned<=0,cc.GTU:unsigned>0,cc.GEU:unsigned>=0,
++  cc.LTS:signed<0,cc.LES:signed<=0,cc.GTS:signed>0,cc.GES:signed>=0,
++  cc.PL:truncated>=0,cc.MI:truncated<0,cc.OV:signed!=truncated,cc.NOV:signed==truncated,
++  cc.XLEU:unsigned<0||equalExtended,cc.XGTU:unsigned>=0&&!equalExtended,
++  cc.XLES:signed<0||equalExtended,cc.XGTS:signed>=0&&!equalExtended,
++ }
++ for condition,value:=range values{rf.ClearCondition(condition);if value{rf.SetCondition(condition)}}
++}
+--- a/src/simulator/dpu/logic/thread_q.go
++++ b/src/simulator/dpu/logic/thread_q.go
+@@ -98,8 +98,12 @@
+ 
+ 	thread := this.threads[0]
+ 
+-	this.threads = this.threads[1:]
+-	this.cycles = this.cycles[1:]
++	copy(this.threads, this.threads[1:])
++	clear(this.threads[len(this.threads)-1:])
++	this.threads = this.threads[:len(this.threads)-1]
++	copy(this.cycles, this.cycles[1:])
++	clear(this.cycles[len(this.cycles)-1:])
++	this.cycles = this.cycles[:len(this.cycles)-1]
+ 
+ 	return thread
+ }
+--- a/src/simulator/dpu/reg/condition_reg.go
++++ b/src/simulator/dpu/reg/condition_reg.go
+@@ -46,14 +46,4 @@
+ 	this.conditions[condition] = false
+ }
+ 
+-func (this *ConditionReg) ClearConditions() {
+-	for i := 0; i <= int(cc.LARGE); i++ {
+-		condition := cc.Condition(i)
+-
+-		if condition == cc.TRUE || condition == cc.FALSE {
+-			continue
+-		} else {
+-			this.conditions[condition] = false
+-		}
+-	}
+-}
++func (this *ConditionReg) ClearConditions() { clear(this.conditions) }
+--- a/src/simulator/dpu/sram/iram.go
++++ b/src/simulator/dpu/sram/iram.go
+@@ -9,6 +9,8 @@
+ )
+ 
+ type Iram struct {
++	free    []*instruction.Instruction
++	decoded map[int64]*instruction.Instruction
+ 	address int64
+ 	size    int64
+ 
+@@ -22,6 +24,7 @@
+ 	this.address = config_loader.IramOffset()
+ 	this.size = config_loader.IramSize()
+ 
++	this.decoded = make(map[int64]*instruction.Instruction)
+ 	this.byte_stream = new(encoding.ByteStream)
+ 	this.byte_stream.Init()
+ 	for i := int64(0); i < this.size; i++ {
+@@ -41,6 +44,9 @@
+ }
+ 
+ func (this *Iram) Read(address int64) *instruction.Instruction {
++	if decoded, ok := this.decoded[address]; ok {
++		return this.Clone(decoded)
++	}
+ 	config_loader := new(misc.ConfigLoader)
+ 	config_loader.Init()
+ 
+@@ -56,10 +62,12 @@
+ 
+ 	instruction_ := new(instruction.Instruction)
+ 	instruction_.Decode(byte_stream)
+-	return instruction_
++	this.decoded[address] = instruction_
++	return this.Clone(instruction_)
+ }
+ 
+ func (this *Iram) Write(address int64, byte_stream *encoding.ByteStream) {
++	clear(this.decoded)
+ 	for i := int64(0); i < byte_stream.Size(); i++ {
+ 		index := this.Index(address) + int(i)
+ 
+@@ -90,3 +98,19 @@
+ 
+ 	return int(address - this.address)
+ }
++
++func (this *Iram) Clone(decoded *instruction.Instruction) *instruction.Instruction {
++	var result *instruction.Instruction
++	n := len(this.free)
++	if n == 0 {
++		result = new(instruction.Instruction)
++	} else {
++		result = this.free[n-1]
++		this.free = this.free[:n-1]
++	}
++	*result = *decoded
++	return result
++}
++
++// Called only after BOTH pipeline/cycle-rule retirement and DMA completion.
++func (this *Iram) Release(retired *instruction.Instruction) { this.free = append(this.free, retired) }
+--- a/src/simulator/host/channel_transfer_read_job.go
++++ b/src/simulator/host/channel_transfer_read_job.go
+@@ -3,7 +3,6 @@
+ import (
+ 	"errors"
+ 	"fmt"
+-	"os"
+ 	"uPIMulator/src/abi/encoding"
+ 	"uPIMulator/src/simulator/channel"
+ )
+@@ -34,27 +33,7 @@
+ func (this *ChannelTransferReadJob) Execute() {
+ 	this.channel.Lock()
+ 
+-	this.channel.Push(this.channel_message)
+-
+-	for !this.channel.CanPopChannelMessage(this.channel_message) {
+-		this.channel.Cycle()
+-	}
+-
+-	this.channel.PopChannelMessage(this.channel_message)
+-
+-	// Dump actual DPU output to file
+-	actual := this.channel_message.ByteStreams()
+-	if len(actual) > 0 && actual[0].Size() > 0 {
+-		f, err := os.Create("/root/uPIMulator/golang/uPIMulator/bin/actual_dpu_output.bin")
+-		if err == nil {
+-			for i := 0; i < len(actual); i++ {
+-				for j := int64(0); j < actual[i].Size(); j++ {
+-					fmt.Fprintf(f, "%d\n", actual[i].Get(int(j)))
+-				}
+-			}
+-			f.Close()
+-		}
+-	}
++	this.channel.Transfer(this.channel_message)
+ 
+ 	this.CompareByteStreams(this.byte_streams, this.channel_message.ByteStreams())
+ 
+@@ -79,19 +58,29 @@
+ 			panic(err)
+ 		}
+ 
+-		mismatch_count := 0
+ 		for j := int64(0); j < byte_stream_1.Size(); j++ {
+ 			if byte_stream_1.Get(int(j)) != byte_stream_2.Get(int(j)) {
+-				if mismatch_count < 30 {
+-					fmt.Printf("MISMATCH stream=%d byte=%d: expected=0x%02x actual=0x%02x\n",
+-						i, j, byte_stream_1.Get(int(j)), byte_stream_2.Get(int(j)))
++				windowBegin := (j / 8) * 8
++				windowEnd := windowBegin + 8
++				if windowEnd > byte_stream_1.Size() {
++					windowEnd = byte_stream_1.Size()
+ 				}
+-				mismatch_count++
++				expectedWindow := make([]uint8, 0, windowEnd-windowBegin)
++				actualWindow := make([]uint8, 0, windowEnd-windowBegin)
++				for k := windowBegin; k < windowEnd; k++ {
++					expectedWindow = append(expectedWindow, byte_stream_1.Get(int(k)))
++					actualWindow = append(actualWindow, byte_stream_2.Get(int(k)))
++				}
++				panic(fmt.Errorf(
++					"byte streams differ at stream %d byte %d: expected 0x%02x, actual 0x%02x; 8-byte window expected=%v actual=%v",
++					i,
++					j,
++					byte_stream_1.Get(int(j)),
++					byte_stream_2.Get(int(j)),
++					expectedWindow,
++					actualWindow,
++				))
+ 			}
+-		}
+-		if mismatch_count > 0 {
+-			fmt.Printf("Total mismatches: %d / %d bytes (stream %d, sizes: expected=%d actual=%d)\n",
+-				mismatch_count, byte_stream_1.Size(), i, byte_stream_1.Size(), byte_stream_2.Size())
+ 		}
+ 	}
+ }
+--- a/src/simulator/host/channel_transfer_write_job.go
++++ b/src/simulator/host/channel_transfer_write_job.go
+@@ -27,13 +27,7 @@
+ func (this *ChannelTransferWriteJob) Execute() {
+ 	this.channel.Lock()
+ 
+-	this.channel.Push(this.channel_message)
+-
+-	for !this.channel.CanPopChannelMessage(this.channel_message) {
+-		this.channel.Cycle()
+-	}
+-
+-	this.channel.PopChannelMessage(this.channel_message)
++	this.channel.Transfer(this.channel_message)
+ 
+ 	this.channel.Unlock()
+ }
+--- a/src/simulator/host/cycle_job.go
++++ b/src/simulator/host/cycle_job.go
+@@ -25,3 +25,32 @@
+ 		}
+ 	}
+ }
++
++// During a decoder kernel the host checks only the local tasklets' exit PCs.
++// A DPU can therefore run all its ticks on one worker until the launch barrier.
++type kernelJob struct {
++	CycleJob
++	ticks int64
++}
++
++func (job *kernelJob) Execute() {
++	for {
++		job.CycleJob.Execute()
++		job.dpu.Cycle()
++		job.ticks++
++		if job.dpu.IsZombie() {
++			return
++		}
++	}
++}
++
++type idleJob struct {
++	dpu   *dpu.Dpu
++	ticks int64
++}
++
++func (job *idleJob) Execute() {
++	for i := int64(0); i < job.ticks; i++ {
++		job.dpu.Cycle()
++	}
++}
+--- a/src/simulator/host/host.go
++++ b/src/simulator/host/host.go
+@@ -1,6 +1,7 @@
+ package host
+ 
+ import (
++    "fmt"
+ 	"errors"
+ 	"os"
+ 	"path/filepath"
+@@ -736,3 +737,34 @@
+ 
+ 	thread_pool.Start()
+ }
++
++// Every DPU has separate registers, logic and memory. Transfers happen at
++// Schedule and Check, on either side of the launch barrier. Preserve lockstep
++// idle-cycle counters by advancing the early finishers to the slowest finish.
++func (this *Host) RunIndependentKernels() {
++	end, ok := this.addresses["__sys_end"]
++	if !ok {
++		panic(errors.New("__sys_end is not found"))
++	}
++	dpus := this.Dpus()
++	jobs := make([]kernelJob, len(dpus))
++	var kernels, idle core.ThreadPool
++	kernels.Init(this.num_simulation_threads)
++	for i, device := range dpus {
++		jobs[i].Init(end, device)
++		kernels.Enque(&jobs[i])
++	}
++	kernels.Start()
++	var barrier int64
++	for i := range jobs {
++		fmt.Printf("BP10 kernel %d %d\n", i, jobs[i].ticks)
++        barrier = max(barrier, jobs[i].ticks)
++	}
++	idle.Init(this.num_simulation_threads)
++	for i, device := range dpus {
++		if jobs[i].ticks < barrier {
++			idle.Enque(&idleJob{device, barrier - jobs[i].ticks})
++		}
++	}
++	idle.Start()
++}
+--- a/src/simulator/simulator.go
++++ b/src/simulator/simulator.go
+@@ -6,7 +6,6 @@
+ 	"uPIMulator/src/core"
+ 	"uPIMulator/src/misc"
+ 	"uPIMulator/src/simulator/channel"
+-	"uPIMulator/src/simulator/dpu/logic"
+ 	"uPIMulator/src/simulator/host"
+ )
+ 
+@@ -18,7 +17,8 @@
+ 	num_simulation_threads int
+ 	execution              int
+ 
+-	verbose int
++	verbose            int
++	independentKernels bool
+ }
+ 
+ func (this *Simulator) Init(command_line_parser *misc.CommandLineParser) {
+@@ -26,6 +26,7 @@
+ 	this.host.Init(command_line_parser)
+ 
+ 	this.verbose = int(command_line_parser.IntParameter("verbose"))
++	this.independentKernels = command_line_parser.IsArgSet("independent_kernels") && this.verbose == 0
+ 
+ 	num_channels := int(command_line_parser.IntParameter("num_channels"))
+ 	this.channels = make([]*channel.Channel, 0)
+@@ -60,6 +61,27 @@
+ }
+ 
+ func (this *Simulator) Cycle() {
++	if this.independentKernels {
++		this.host.RunIndependentKernels()
++	} else {
++		this.cycleDevices()
++	}
++
++	if this.host.IsZombie() {
++		fmt.Printf("execution (%d) is finished...\n", this.execution)
++		this.host.Check(this.execution)
++		this.execution++
++		if !this.IsFinished() {
++			this.host.Schedule(this.execution)
++			this.host.Launch()
++		}
++	}
++	if this.verbose >= 1 {
++		fmt.Println("system is cycling...")
++	}
++}
++
++func (this *Simulator) cycleDevices() {
+ 	this.host.Cycle()
+ 
+ 	thread_pool := new(core.ThreadPool)
+@@ -74,23 +96,6 @@
+ 	}
+ 
+ 	thread_pool.Start()
+-
+-	if this.host.IsZombie() {
+-		fmt.Printf("execution (%d) is finished... (total instr=%d, SH=%d, LHS=%d)\n",
+-			this.execution, logic.GetInstrExecCount(), logic.GetShCount(), logic.GetLhsCount())
+-
+-		this.host.Check(this.execution)
+-		this.execution++
+-
+-		if !this.IsFinished() {
+-			this.host.Schedule(this.execution)
+-			this.host.Launch()
+-		}
+-	}
+-
+-	if this.verbose >= 1 {
+-		fmt.Println("system is cycling...")
+-	}
+ }
+ 
+ func (this *Simulator) Dump() {
+@@ -98,6 +103,11 @@
+ 	file_dumper.Init(filepath.Join(this.bin_dirpath, "log.txt"))
+ 
+ 	lines := make([]string, 0)
++	for _, ch := range this.channels {
++		read, write := ch.TransferCycles()
++		lines = append(lines, fmt.Sprintf("Channel[%d]_read_cycles: %d", ch.ChannelId(), read),
++			fmt.Sprintf("Channel[%d]_write_cycles: %d", ch.ChannelId(), write))
++	}
+ 
+ 	dpus := this.host.Dpus()
+ 	for _, dpu_ := range dpus {

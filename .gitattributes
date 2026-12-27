@@ -1,0 +1,6 @@
+decode.sh text eol=lf
+bp10/*.sh text eol=lf
+bp10/*.patch -text -whitespace
+bp10/*.in text eol=lf
+bp10/workloads/**/*.graph binary
+bp10/workloads/**/*.bin binary

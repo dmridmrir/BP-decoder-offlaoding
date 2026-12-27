@@ -1,0 +1,65 @@
+// Bind the two-pass BPMS kernel to the selected code-capacity workload.
+package prim
+
+import (
+    "encoding/binary"
+    "fmt"
+    "os"
+    "path/filepath"
+    "strconv"
+    "uPIMulator/src/abi/encoding"
+    "uPIMulator/src/misc"
+)
+
+type bpComponent struct {
+    input, posterior *encoding.ByteStream
+    offset int64
+}
+
+type Bpms struct {
+    trials [][2]bpComponent
+    arguments *encoding.ByteStream
+}
+
+func stream(data []byte) *encoding.ByteStream {
+    s := new(encoding.ByteStream)
+    s.Init()
+    for _, b := range data { s.Append(b) }
+    return s
+}
+
+func (bp *Bpms) Init(parser *misc.CommandLineParser) {
+    n, err := strconv.Atoi(os.Getenv("BP10_TRIAL_COUNT"))
+    if err != nil || n < 1 { panic("missing BP10 trial count") }
+    bp.trials = make([][2]bpComponent, n)
+    bp.arguments = stream(make([]byte, 28))
+    for trial := range bp.trials {
+        for i, basis := range []string{"Z", "X"} {
+            load := func(name string) []byte {
+                path := fmt.Sprintf("%s_%d_%s.bin", name, trial, basis)
+                data, err := os.ReadFile(filepath.Join(os.Getenv("BP10_CASE_DIR"), path))
+                if err != nil { panic(err) }
+                return data
+            }
+            input, posterior := load("input"), load("posterior")
+            offset := binary.LittleEndian.Uint32(input[60:64])
+            if len(posterior) != 4*int(binary.LittleEndian.Uint32(input[8:12])) ||
+                int(offset)+len(posterior)>len(input) { panic("invalid BP10 posterior extent") }
+            posterior = append(posterior, make([]byte, (-len(posterior)) & 7)...)
+            bp.trials[trial][i] = bpComponent{stream(input), stream(posterior), int64(offset)}
+        }
+    }
+}
+
+func (bp *Bpms) NumExecutions() int { return 2 }
+func (bp *Bpms) InputDpuHost(execution, device int) map[string]*encoding.ByteStream {
+    return map[string]*encoding.ByteStream{"DPU_INPUT_ARGUMENTS":bp.arguments}
+}
+func (bp *Bpms) OutputDpuHost(execution, device int) map[string]*encoding.ByteStream { return nil }
+func (bp *Bpms) InputDpuMramHeapPointerName(execution, device int) (int64,*encoding.ByteStream) {
+    return 0,bp.trials[device%len(bp.trials)][execution].input
+}
+func (bp *Bpms) OutputDpuMramHeapPointerName(execution, device int) (int64,*encoding.ByteStream) {
+    component:=bp.trials[device%len(bp.trials)][execution]
+    return component.offset,component.posterior
+}

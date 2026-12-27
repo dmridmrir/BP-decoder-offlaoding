@@ -1,3 +1,7 @@
+## Q16 BP10 실험
+
+저장소 루트에서 `bash decode.sh bp`를 실행하면 BB144, p=0.002에서 CPU 16워커와 2,560 DPU의 완전한 X+Z 디코딩을 비교합니다. `bash decode.sh bp --reference`는 원본 24개 실험점의 처리량을 표시합니다. [입력·실행 옵션·평가지표](bp10/README.md)
+
 # BP-PIM: Offloading Quantum BP Decoding to UPMEM PIM
 
 ## Overview

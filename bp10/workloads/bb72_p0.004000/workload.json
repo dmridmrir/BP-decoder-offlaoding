@@ -1,0 +1,170 @@
+{
+  "code": "bb72",
+  "n": 72,
+  "k": 12,
+  "d": 6,
+  "rounds": 0,
+  "terminal_noiseless_rounds": 0,
+  "kernel_mapping": "code_capacity_colored_wram",
+  "check_schedule": "verified independent check groups, physically reordered identically on CPU and DPU",
+  "noise_model": "code_capacity_independent_xz",
+  "noise": {
+    "data_x": 0.004,
+    "data_z": 0.004
+  },
+  "perfect_syndrome": true,
+  "circuit_schedule": "none_static_CSS_perfect_syndrome",
+  "source_commit": "not_applicable_noise_model",
+  "components_share_physical_faults": true,
+  "component_sampling": "independent Bernoulli(p) X/Z bits combined into one physical Pauli per qubit",
+  "p_definition": "per X or Z component; total nonidentity Pauli probability=2p-p^2",
+  "total_nonidentity_pauli_probability": 0.007984,
+  "pauli_probabilities": {
+    "I": 0.992016,
+    "X": 0.003984,
+    "Y": 1.6e-05,
+    "Z": 0.003984
+  },
+  "physical_fault_locations_by_class": [
+    0,
+    0,
+    72,
+    72
+  ],
+  "fault_slot_semantics": [
+    "unused",
+    "unused",
+    "data_X",
+    "data_Z"
+  ],
+  "sampler_probabilities_by_slot": [
+    0.0,
+    0.0,
+    0.004,
+    0.004
+  ],
+  "graphs": [
+    {
+      "nc": 36,
+      "nv": 72,
+      "ne": 216,
+      "observables": 12,
+      "groups": 3,
+      "maximum_degree": 6,
+      "sha256": "01aea2874e3983c9b302fe91c1e04d1864babadd04eee33dd143fd92d4756879",
+      "source_row_permutation": [
+        0,
+        3,
+        8,
+        11,
+        13,
+        16,
+        18,
+        21,
+        26,
+        29,
+        31,
+        34,
+        2,
+        5,
+        7,
+        10,
+        12,
+        15,
+        20,
+        23,
+        25,
+        28,
+        30,
+        33,
+        1,
+        4,
+        6,
+        9,
+        14,
+        17,
+        19,
+        22,
+        24,
+        27,
+        32,
+        35
+      ],
+      "coloring": {
+        "method": "verified_affine_BB_3color",
+        "coefficients": [
+          1,
+          1
+        ],
+        "color_order": [
+          0,
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "nc": 36,
+      "nv": 72,
+      "ne": 216,
+      "observables": 12,
+      "groups": 3,
+      "maximum_degree": 6,
+      "sha256": "52042b735753c052bb538b34326b6a80fd13cb90e9259f7dc67126b7ed994e4c",
+      "source_row_permutation": [
+        0,
+        3,
+        8,
+        11,
+        13,
+        16,
+        18,
+        21,
+        26,
+        29,
+        31,
+        34,
+        2,
+        5,
+        7,
+        10,
+        12,
+        15,
+        20,
+        23,
+        25,
+        28,
+        30,
+        33,
+        1,
+        4,
+        6,
+        9,
+        14,
+        17,
+        19,
+        22,
+        24,
+        27,
+        32,
+        35
+      ],
+      "coloring": {
+        "method": "verified_affine_BB_3color",
+        "coefficients": [
+          1,
+          1
+        ],
+        "color_order": [
+          0,
+          2,
+          1
+        ]
+      }
+    }
+  ],
+  "fault_file_sha256": "c74b9db07af2da98990ad07e49fc8b66eb0222548d6c91c1a29aa6d37b9a151b",
+  "serialized_prior_fraction_bits": 8,
+  "decoding": "static CSS layered NMS; numerical policy and postprocessor selected by native library",
+  "scope": "code-capacity only; does not establish circuit-level fault tolerance"
+}
