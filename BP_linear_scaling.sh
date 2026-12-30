@@ -55,7 +55,7 @@ trap cleanup EXIT
 # ---- task.c 설정: task_opt.c 기반, prior/iter 패치 (1회) ----
 if [ ! -f "$ROOT/benchmark/BPMS/dpu/task_opt.c.bak" ]; then
     echo "ERROR: task_opt.c.bak not found."
-    echo "       run_opt_bp_bench.sh 를 먼저 한 번 실행해주세요."
+    echo "       Check that the checkout contains uPIMulator/benchmark/BPMS/dpu/task_opt.c and that it can be moved to task_opt.c.bak."
     exit 1
 fi
 

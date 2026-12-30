@@ -1,22 +1,11 @@
 #!/bin/bash
 # BP Throughput Benchmark: DPU (uPIMulator) + CPU 실측
 #
-# 실행 방법:
-#   ./run_bp_bench.sh          → 비최적화 (곱셈 + 수렴기반 max 20회)
-#   ./run_opt_bp_bench.sh      → 최적화 (shift+add + 고정 3회)
-#   ./run_adaptive_bp_bench.sh → 적응 (shift+add + prior 기반 3/5회)
-#
-# 파일명으로 모드 자동 감지
+# Run from the repository root with bash run_bp_bench.sh.
 
 set -e
 
-# ---- 모드 감지 ----
-SCRIPT_NAME=$(basename "$0")
-case "$SCRIPT_NAME" in
-    run_opt_bp_bench.sh)      MODE="opt" ;;
-    run_adaptive_bp_bench.sh) MODE="adaptive" ;;
-    *)                        MODE="noopt" ;;
-esac
+readonly MODE=noopt
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$SCRIPT_DIR/uPIMulator"
