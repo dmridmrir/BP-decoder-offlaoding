@@ -4,3 +4,8 @@ bp10/*.patch -text -whitespace
 bp10/*.in text eol=lf
 bp10/workloads/**/*.graph binary
 bp10/workloads/**/*.bin binary
+# Preserve the archived CSV bytes used by the research verification hashes.
+bp10/reference/ler.csv -text whitespace=cr-at-eol
+bp10/reference/tasklet_sweep.csv -text whitespace=cr-at-eol
+bp10/reference/transfer_model.csv -text whitespace=cr-at-eol
+bp10/reference/cpu_scaling.csv -text whitespace=cr-at-eol

@@ -22,9 +22,7 @@ def read_graph(path):
 def dimensions(graphs):
     nc=max(g["nc"] for g in graphs);nv=max(g["nv"] for g in graphs)
     stride=(max(g["degree"] for g in graphs)+1)&~1
-    base=11*1024+11*stride*12+((nc+1)&~1)*4+((nc+2)&~1)*4+((nc+7)&~7)+1024
-    wram=base+((nv+1)&~1)*4<=64*1024-512
-    return dict(nc=nc,nv=nv,stride=stride,lambda_wram=wram,estimated_static_wram_with_stacks=base+(((nv+1)&~1)*4 if wram else 0))
+    return dict(nc=nc, nv=nv, stride=stride, lambda_wram=True)
 
 
 def payload(graph,dim,iterations,alpha_num=3,alpha_den=4):
@@ -45,7 +43,7 @@ def payload(graph,dim,iterations,alpha_num=3,alpha_den=4):
 
 
 
-def prepare(workload, directory, library, count, seed):
+def prepare(workload, directory, library, count, seed, first=0):
     meta = json.loads((workload / "workload.json").read_text())
     lib = C.CDLL(str(library))
     policy = library_policy(lib)
@@ -67,14 +65,13 @@ def prepare(workload, directory, library, count, seed):
     if not (faults and all(native)):
         raise ValueError("Cannot load workload")
     dim = dimensions(graphs)
-    dim["lambda_wram"] = True
     header = dict(MAX_NC=dim["nc"], MAX_NV=dim["nv"], MAX_NG=max(g["ng"] for g in graphs), STRIDE=dim["stride"], LAMBDA_WRAM=1)
     (directory / "circuit_dimensions.h").write_text(
         "".join(f"#define CIRCUIT_{key} {n}\n" for key, n in header.items()) + dpu_defines(policy))
     layouts = [payload(graph, dim, 10) for graph in graphs]
     sample = np.empty(sum(g["nc"] + g["no"] for g in graphs), np.uint8)
     for trial in range(count):
-        lib.br_sample(faults, seed, trial, sample.ctypes.data)
+        lib.br_sample(faults, seed, first + trial, sample.ctypes.data)
         start = 0
         for basis, graph, ptr, (data, offsets) in zip(("Z", "X"), graphs, native, layouts):
             n = graph["nc"]

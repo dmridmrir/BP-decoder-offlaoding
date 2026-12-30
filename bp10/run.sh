@@ -8,9 +8,16 @@ else
     root="$(realpath "$here/..")"
     sdk="$root/qec_pim_package/sdk"
 fi
-if [[ "${1:-}" == --reference || "${1:-}" == --help || "${1:-}" == -h ]]; then
-    exec python3 "$here/run.py" "$@"
-fi
+for arg in "$@"; do
+    case "$arg" in
+        --reference|--reference=*|--help|-h) exec python3 "$here/run.py" "$@" ;;
+    esac
+done
+export BP_TASKLETS="${BP_TASKLETS:-11}"
+case "$BP_TASKLETS" in
+    11|12|16|24) ;;
+    *) echo "BP_TASKLETS must be 11, 12, 16 or 24" >&2; exit 2 ;;
+esac
 source "$sdk/upmem_env.sh" simulator
 export DPU_ARCH_VERSION=v1A
 work="$(realpath -m "${DECODER_WORK_DIR:-$root/.runs}")"
@@ -25,7 +32,7 @@ cp "$root/uPIMulator/"go.{mod,sum} "$build/"
 patch -s -d "$build" -p1 < "$here/upimulator.patch"
 cp "$here/bpms.go.in" "$build/src/assembler/prim/bpms.go"
 go build -C "$build" -buildvcs=false -o "$build/uPIMulator" ./src
-cmake -S "$root/uPIMulator/sdk" -B "$build/sdk/build" -G Ninja -DNR_TASKLETS=11
+cmake -S "$root/uPIMulator/sdk" -B "$build/sdk/build" -G Ninja -DNR_TASKLETS="$BP_TASKLETS"
 cmake --build "$build/sdk/build" > "$out/sdk-build.log"
 ccflags=(-O3 -std=gnu11 -fopenmp "$here/circuit_native.c" -lm)
 gcc -DBR_VERIFY_I32=0 "${ccflags[@]}" -o "$build/cpu"

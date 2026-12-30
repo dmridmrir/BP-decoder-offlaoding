@@ -36,13 +36,13 @@ def display_reference(row):
           f"{float(row['dpu2560_kernel_per_s']):,.0f} X+Z/s | {float(row['speedup']):.2f}x", flush=True)
 
 
-def run_array(build, case, count, topology, array):
+def run_array(build, case, count, topology, array, tasklets):
     devices = topology[0] * topology[1] * topology[2]
     array.mkdir()
     print(f"Running {topology[0]} channels x {topology[1]} ranks x {topology[2]} DPUs "
           f"with {count} independent X+Z samples; checking both posteriors on every DPU.", flush=True)
     cmd = [build / "uPIMulator", "--root_dirpath", build, "--bin_dirpath", array,
-           "--benchmark", "BPMS", "--num_tasklets", "11", "--data_prep_params", "8",
+           "--benchmark", "BPMS", "--num_tasklets", str(tasklets), "--data_prep_params", "8",
            "--num_channels", str(topology[0]), "--num_ranks_per_channel", str(topology[1]),
            "--num_dpus_per_rank", str(topology[2]), "--num_simulation_threads", "16", "-independent_kernels"]
     env = dict(os.environ, BP10_CASE_DIR=str(case), BP10_TRIAL_COUNT=str(count))
@@ -67,6 +67,7 @@ def run_array(build, case, count, topology, array):
 
 
 def simulate(args, workload, row):
+    tasklets = int(os.environ.get("BP_TASKLETS", "11"))
     available = sorted(os.sched_getaffinity(0))
     cpu_ids = available[:16]
     cpu_env = dict(os.environ, OMP_DYNAMIC="FALSE", OMP_PLACES="threads", OMP_PROC_BIND="spread")
@@ -91,7 +92,7 @@ def simulate(args, workload, row):
     os.sched_setaffinity(0, available)
     assembly = build / "benchmark/build/BPMS/dpu/CMakeFiles/BPMS_device.dir/task.c.o"
     assembly.parent.mkdir(parents=True)
-    cc = ["dpu-upmem-dpurte-clang", "-O2", "-g0", "-DNR_TASKLETS=11",
+    cc = ["dpu-upmem-dpurte-clang", "-O2", "-g0", f"-DNR_TASKLETS={tasklets}",
           "-I", case, "-I", args.support, HERE / "task_code_capacity_colored_wram.c"]
     subprocess.run(cc + ["-S", "-fno-stack-size-section", "-o", assembly], check=True)
     elf = out / "kernel.elf"
@@ -134,7 +135,7 @@ def simulate(args, workload, row):
         cpu_memory[key] = {k: max(r[k] for r in phases) for k in ("rss_kib", "pss_kib")}
 
     array = out / "array"
-    pairs, kernel_cycles, read, write = run_array(build, case, count, topology, array)
+    pairs, kernel_cycles, read, write = run_array(build, case, count, topology, array, tasklets)
     dpu_tail_count = integer("BP_DPU_TAIL_TRIALS", count)
     tail_pairs = list(pairs[:dpu_tail_count])
     while len(tail_pairs) < dpu_tail_count:
@@ -143,7 +144,7 @@ def simulate(args, workload, row):
         tail_case = out / "tail" / str(first) / "case"
         tail_case.mkdir(parents=True)
         prepare(workload, tail_case, build / "reference.so", batch, seed, first=first)
-        extra, _, _, _ = run_array(build, tail_case, batch, (1, 1, batch), tail_case.parent / "array")
+        extra, _, _, _ = run_array(build, tail_case, batch, (1, batch, 1), tail_case.parent / "array", tasklets)
         tail_pairs.extend(extra)
     projected = 2560 * CLOCK / statistics.mean(pairs)
     transfer_model = {}
@@ -161,7 +162,7 @@ def simulate(args, workload, row):
     ref_power = next(r for r in records(HERE / "reference/power_conditional.csv") if r["code"] == args.code)
     watts = [float(ref_power[k]) for k in ("cpu_assumed_average_W","dpu_assumed_average_W")]
     energy = [watts[0]*1000/cpu_rate, watts[1]*1000/projected]
-    result = dict(code=args.code, p=args.p, iterations=10, seed=seed, samples=count,
+    result = dict(code=args.code, p=args.p, iterations=10, tasklets=tasklets, seed=seed, samples=count,
                   cpu16_logical_cpus=cpu_ids, cpu16_trials_per_repeat=trials,
                   verified_dpus=devices, topology=topology, cpu16_per_s=rates, cpu16_median_per_s=cpu_rate,
                   mean_xz_cycles=statistics.mean(pairs), xz_cycles=pairs, dpu2560_ideal_kernel_per_s=projected,
@@ -178,7 +179,7 @@ def simulate(args, workload, row):
     print(f"DPU2560 ideal kernel projection: {projected:,.0f} X+Z/s ({projected/cpu_rate:.2f}x CPU16)")
     print(f"DPU{devices} simulated array, kernel + channel transfers: {array_rate:,.0f} X+Z/s "
           f"({array_rate/cpu_rate:.2f}x CPU16)")
-    print(f"CPU1 tail ({tail_trials} trials, us): {cpu_latency}\nDPU1 kernel tail ({len(tail_pairs)} trials, us): {dpu_latency}")
+    print(f"DPU1 kernel tail ({len(tail_pairs)} trials, us): {dpu_latency}")
     print(f"Final X+Z error rate: {ler['complete_fail']}/{ler['trials']} = {result['logical_error_rate']:.6g}")
     print(f"Per-DPU memory (bytes): {sizes}")
     print(f"CPU phase peak RSS/PSS (KiB): {cpu_memory}")
@@ -189,15 +190,22 @@ def simulate(args, workload, row):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", action="store_true", help="show the archived 24-point throughput grid")
+    parser.add_argument("--reference", nargs="?", const="throughput",
+                        choices=("throughput", "ler", "tasklet_sweep", "transfer_model", "cpu_scaling",
+                                 "dpu_tail", "decoder_memory", "conditional_energy"),
+                        help="display an archived table without building the simulator")
     parser.add_argument("--code", choices=CODES, default="bb144")
     parser.add_argument("--p", type=float, choices=(.001,.002,.003,.004), default=.002)
     parser.add_argument("--out", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--support", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.reference:
-        for row in records(HERE / "reference/throughput.csv"):
-            display_reference(row)
+        table = HERE / "reference" / f"{args.reference}.csv"
+        if args.reference == "throughput":
+            for row in records(table):
+                display_reference(row)
+        else:
+            print(table.read_text().rstrip())
         return
     row = reference(args.code,args.p)
     display_reference(row)

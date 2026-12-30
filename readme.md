@@ -1,125 +1,38 @@
-## Q16 BP10 실험
+# BP-PIM · Offloading quantum belief propagation to UPMEM DPUs
 
-저장소 루트에서 `bash decode.sh bp`를 실행하면 BB144, p=0.002에서 CPU 16워커와 2,560 DPU의 완전한 X+Z 디코딩을 비교합니다. `bash decode.sh bp --reference`는 원본 24개 실험점의 처리량을 표시합니다. [입력·실행 옵션·평가지표](bp10/README.md)
+BP-PIM은 양자 LDPC 코드의 belief propagation(BP) 디코딩을 UPMEM DPU로 오프로딩하는 연구용 소프트웨어입니다. 독립적인 코드 블록을 서로 다른 DPU에 배분하고, 각 DPU에서는 tasklet들이 같은 변수를 공유하지 않는 검사 행을 병렬로 갱신합니다.
 
-# BP-PIM: Offloading Quantum BP Decoding to UPMEM PIM
+![Independent blocks go to separate DPUs. Cooperating tasklets update disjoint checks and return posteriors to the host.](docs/decoder-offload.svg)
 
-## Overview
+## Decoder and evaluation
 
-This project implements a quantum error correction (QEC) Belief Propagation (BP) decoder on UPMEM Processing-in-Memory (PIM) using Data Processing Units (DPUs).
+One decode comprises both Z- and X-error passes. The CPU and DPU use the same layered normalized Min-Sum schedule, bounded Q16 messages, normalization 0.75, and ten iterations. The DPU keeps the BP state in WRAM and returns both posterior arrays for comparison with the CPU reference. The main throughput configuration uses 11 tasklets per DPU.
 
-The goal is to improve decoding throughput by exploiting DPU-level parallelism when processing multiple syndromes. Each DPU uses **11 cooperating tasklets to decode a single syndrome**, allowing multiple syndromes to be processed in parallel across available DPUs.
+The workloads cover three bivariate bicycle codes and three hypergraph product codes at four error probabilities. Each qubit has independent X and Z flips with probability `p` per component, giving a total nonidentity probability of `2p − p²`. Syndromes are perfect. The experiments characterize classical decoding under this code-capacity model. Circuit-level fault tolerance and end-to-end feedback latency remain open.
 
-The implementation supports two evaluation modes:
+## Run from the repository root
 
-1. **Throughput Test**: Evaluates decoding throughput when processing multiple syndromes across DPUs.
-2. **Tail Latency Test**: Evaluates the tail latency of individual syndrome decoding operations.
-
-All experiments are conducted using the uPIMulator rather than physical UPMEM hardware.
-
-## Third-Party Software
-
-This project uses **uPIMulator**, a cycle-level performance simulator for UPMEM PIM architectures.
-
-- **GitHub Repository:** https://github.com/VIA-Research/uPIMulator
-- **Reference Paper:** B. Hyun et al., "Pathfinding Future PIM Architectures by Demystifying a Commercial PIM Technology," *IEEE International Symposium on High-Performance Computer Architecture (HPCA)*, 2024.
-
-The simulator is developed and maintained by its original authors. This project uses it as a third-party framework for evaluating DPU-based quantum BP decoding.
-
-## Prerequisites
-
-### 1. Operating System
-
-Linux or Windows Subsystem for Linux (WSL) is required.
-
-### 2. Install Dependencies
-
-Install the required packages:
+Use Bash and Python 3 to inspect the archived results. These commands read the packaged tables directly.
 
 ```bash
-sudo apt update
-sudo apt install -y build-essential libgomp1 cmake ninja-build python3 coreutils gawk grep sed
+bash decode.sh bp --reference               # all 24 throughput points
+bash decode.sh bp --reference dpu_tail      # BB144, 10,000 X+Z kernel samples
+bash decode.sh bp --help                    # available reference tables and code names
 ```
 
-### 3. Check Go Installation
-
-Verify that Go 1.22.x is installed:
+For a new simulation, use x86-64 Linux or WSL2 with Go 1.22+, GCC/OpenMP, Python 3 with NumPy, CMake, Ninja, GNU binutils, patch and util-linux. The runner builds the bundled DPU SDK support and uPIMulator in a separate output directory. Start with a short posterior check, then run the full selected configuration as needed.
 
 ```bash
-go version
+ARRAY_VERIFY=0 BP_SAMPLES=2 BP_CPU_TRIALS=1024 BP_CPU_REPEATS=1 BP_TAIL_TRIALS=10 LER_TRIALS=32 bash decode.sh bp
+bash decode.sh bp --code bb144 --p .002
 ```
 
-Expected output:
+For BB144 at `p=0.002`, the archived CPU16 median is **143,062 complete decodes/s**. Single-DPU kernel cycles project to **1,097,052 decodes/s** for 2,560 ideally balanced DPUs at 350 MHz. Including the modeled host transfers gives a serial ceiling of **375,101 decodes/s** for the full-block layout at zero launch latency. The CPU result was measured on an Intel Core i9-10900 under WSL2. Both DPU figures depend on their stated timing assumptions.
 
-```text
-go version go1.22.x linux/amd64
-```
+The BP10 guide covers the supported codes, tasklet settings, DPU tail sample count, output files and supplemental results. [BP10 usage and data](bp10/README.md)
 
-## Getting Started
+## Third-party software
 
-### Step 1. Open Linux or WSL
+The DPU timing experiments use uPIMulator, developed by VIA Research, and the UPMEM SDK toolchain. The BP10 runner applies the BP-specific simulator patch in its build directory. The top-level phase scripts are available for the separate layered-decoder experiments.
 
-Launch a Linux terminal or WSL environment.
-
-### Step 2. Navigate to the Project Directory
-
-```bash
-cd /path/to/bp_bench_pkg
-```
-
-### Step 3. Run the Setup Script
-
-```bash
-bash setup.sh
-```
-
-## Running Experiments
-
-### Mode 1. Throughput Test
-
-This mode evaluates decoding throughput when processing multiple syndromes across DPUs.
-
-Run the following scripts sequentially.
-
-**Phase 1**
-
-```bash
-bash run_bp_increase_layered_v2_phase1.sh
-```
-
-**Phase 2**
-
-```bash
-bash run_bp_increase_layered_v2_phase2.sh
-```
-
-### Mode 2. Tail Latency Test
-
-This mode evaluates the tail latency of individual syndrome decoding operations.
-
-Run the following scripts sequentially.
-
-**Phase 1**
-
-```bash
-bash bp_tail_layered_v2_phase1.sh
-```
-
-**Phase 2**
-
-```bash
-bash bp_tail_layered_v2_phase2.sh
-```
-
-## Notes
-
-- Each DPU employs 11 tasklets cooperatively to decode one syndrome.
-- Multiple DPUs enable parallel decoding of independent syndromes.
-- Throughput and tail latency are evaluated using separate experiment modes.
-- All reported DPU execution measurements are based on the uPIMulator rather than physical UPMEM hardware.
-
-## References
-
-[1] B. Hyun et al., "Pathfinding Future PIM Architectures by Demystifying a Commercial PIM Technology," *2024 IEEE International Symposium on High-Performance Computer Architecture (HPCA)*, 2024.
-
-[2] VIA-Research, "uPIMulator," GitHub. https://github.com/VIA-Research/uPIMulator
+B. Hyun et al., “Pathfinding Future PIM Architectures by Demystifying a Commercial PIM Technology,” IEEE International Symposium on High-Performance Computer Architecture (HPCA), 2024. [uPIMulator repository](https://github.com/VIA-Research/uPIMulator)

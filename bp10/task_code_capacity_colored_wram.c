@@ -1,4 +1,4 @@
-/* Independent-check layered Q16 NMS. One DPU/11 tasklets per component.
+/* Independent-check layered Q16 NMS. One cooperating DPU per component.
  * CPU visits the SAME physically color-packed row order. Rows inside each
  * group have disjoint variables; their updates commute exactly. All BP state
  * and topology reside in WRAM; MRAM is accessed only for initial input/final
@@ -12,8 +12,8 @@
 #include <alloc.h>
 #include "common.h"
 #include "circuit_dimensions.h"
-#if NR_TASKLETS != 11
-#error This mapping requires11tasklets
+#if NR_TASKLETS < 1 || NR_TASKLETS > 24
+#error Unsupported DPU tasklet count
 #endif
 #if CIRCUIT_OSD_ENABLE || CIRCUIT_ADAPTIVE_ALPHA || CIRCUIT_EARLY_STOP
 #error This kernel is fixed-iteration BP only

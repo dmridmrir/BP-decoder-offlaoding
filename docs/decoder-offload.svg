@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="920" height="370" viewBox="0 0 920 370" role="img" aria-labelledby="title desc">
+  <title id="title">Offloading layered BP decoding to DPUs</title>
+  <desc id="desc">Each row follows an independent syndrome from the host to its own DPU.
+    Eleven tasklets on that DPU cooperate on repeated check-layer updates.
+    The host reads back a vector of posterior beliefs for each syndrome.</desc>
+  <defs>
+    <g id="arrow" fill="none" stroke="#40596c" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0h46m-7-6 7 6-7 6"/>
+    </g>
+    <g id="chip">
+      <rect width="384" height="80" rx="14" fill="#16384a"/>
+      <!-- Eleven collaborating tasklets feed one shared decoder update. -->
+      <g fill="#8ee2d5">
+        <rect x="20" y="21" width="8" height="23" rx="3"/><rect x="32" y="21" width="8" height="23" rx="3"/>
+        <rect x="44" y="21" width="8" height="23" rx="3"/><rect x="56" y="21" width="8" height="23" rx="3"/>
+        <rect x="68" y="21" width="8" height="23" rx="3"/><rect x="80" y="21" width="8" height="23" rx="3"/>
+        <rect x="92" y="21" width="8" height="23" rx="3"/><rect x="104" y="21" width="8" height="23" rx="3"/>
+        <rect x="116" y="21" width="8" height="23" rx="3"/><rect x="128" y="21" width="8" height="23" rx="3"/>
+        <rect x="140" y="21" width="8" height="23" rx="3"/>
+      </g>
+      <path d="M24 50v6h120v-6m-60 6v6h75q9 0 9-10v-3q0-9 9-9h12m-6-5 6 5-6 5"
+            fill="none" stroke="#8ee2d5" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      <!-- One Tanner graph, revisited over successive BP sweeps. -->
+      <g transform="translate(225 0)">
+        <path d="M0 25 3 55 31 25 36 55 63 25 69 55 95 25M0 25l36 30m27-30 37 30m-5-30 5 30"
+              fill="none" stroke="#81a7b5" stroke-width="2"/>
+        <g fill="#8ee2d5">
+          <rect x="-5" y="20" width="10" height="10" rx="1.5"/><rect x="26" y="20" width="10" height="10" rx="1.5"/>
+          <rect x="58" y="20" width="10" height="10" rx="1.5"/><rect x="90" y="20" width="10" height="10" rx="1.5"/>
+        </g>
+        <g fill="#f9fcfd">
+          <circle cx="3" cy="55" r="5"/><circle cx="36" cy="55" r="5"/>
+          <circle cx="69" cy="55" r="5"/><circle cx="100" cy="55" r="5"/>
+        </g>
+        <path d="M112 55c28 0 28-30 2-30m6-5-6 5 6 5" fill="none" stroke="#8ee2d5"
+              stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+    </g>
+    <g id="bits" fill="#e6edf0" stroke="#78909c" stroke-width="1.5">
+      <rect width="18" height="18" rx="3"/><rect x="23" width="18" height="18" rx="3"/>
+      <rect x="46" width="18" height="18" rx="3"/><rect x="69" width="18" height="18" rx="3"/>
+      <rect x="92" width="18" height="18" rx="3"/>
+    </g>
+  </defs>
+  <rect width="920" height="370" rx="18" fill="#f8faf9"/>
+  <rect x="226" y="20" width="468" height="330" rx="21" fill="#e5f2ef" stroke="#b4d7ce"/>
+  <g font-family="Arial, Helvetica, sans-serif" text-anchor="middle" fill="#16384a">
+    <g font-size="24" font-weight="700">
+      <text x="98" y="62">Host</text><text x="460" y="62">DPU array</text><text x="822" y="62">Host</text>
+    </g>
+    <g font-size="17" fill="#395766">
+      <text x="98" y="99">Syndromes</text><text x="352" y="99">11 tasklets</text>
+      <text x="550" y="99">Layered BP</text><text x="822" y="99">Posteriors</text>
+    </g>
+  </g>
+  <use xlink:href="#chip" x="268" y="125"/><use xlink:href="#chip" x="268" y="236"/>
+  <use xlink:href="#bits" x="43" y="156"/><use xlink:href="#bits" x="43" y="267"/>
+  <g fill="#256b70">
+    <rect x="66" y="156" width="18" height="18" rx="3"/><rect x="135" y="156" width="18" height="18" rx="3"/>
+    <rect x="43" y="267" width="18" height="18" rx="3"/><rect x="112" y="267" width="18" height="18" rx="3"/>
+  </g>
+  <use xlink:href="#arrow" x="184" y="165"/><use xlink:href="#arrow" x="184" y="276"/>
+  <use xlink:href="#arrow" x="690" y="165"/><use xlink:href="#arrow" x="690" y="276"/>
+  <g fill="#256b70">
+    <path d="M770 165v-17h12v17zm18 0v12h12v-12zm18 0v-25h12v25zm18 0v-10h12v10zm18 0v19h12v-19zm18 0v-20h12v20z"/>
+    <path d="M770 276v18h12v-18zm18 0v-22h12v22zm18 0v-11h12v11zm18 0v24h12v-24zm18 0v-17h12v17zm18 0v10h12v-10z"/>
+  </g>
+  <path d="M765 165h112m-112 111h112" fill="none" stroke="#526e7a" stroke-width="1.5"/>
+</svg>
