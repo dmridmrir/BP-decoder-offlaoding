@@ -4,6 +4,8 @@ BP-PIM은 양자 LDPC 코드의 belief propagation(BP) 디코딩을 UPMEM DPU로
 
 ![Independent blocks go to separate DPUs. Cooperating tasklets update disjoint checks and return posteriors to the host.](docs/decoder-offload.svg)
 
+[CPU–DPU overview figure](https://github.com/user-attachments/assets/aaca9324-454a-4be1-bfe8-dd0c48c44d40)
+
 ## Decoder and evaluation
 
 One decode comprises both Z- and X-error passes. The CPU and DPU use the same layered normalized Min-Sum schedule, bounded Q16 messages, normalization 0.75, and ten iterations. The DPU keeps the BP state in WRAM and returns both posterior arrays for comparison with the CPU reference. The main throughput configuration uses 11 tasklets per DPU.
