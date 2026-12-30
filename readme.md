@@ -8,7 +8,7 @@ BP-PIM은 양자 LDPC 코드의 belief propagation(BP) 디코딩을 UPMEM DPU로
 
 ## Decoder and evaluation
 
-One decode comprises both Z- and X-error passes. The CPU and DPU use the same layered normalized Min-Sum schedule, bounded Q16 messages, normalization 0.75, and ten iterations. The DPU keeps the BP state in WRAM and returns both posterior arrays for comparison with the CPU reference. The main throughput configuration uses 11 tasklets per DPU.
+One decode comprises both Z- and X-error passes. Both the CPU and DPU run **horizontal layered normalized Min-Sum** for ten iterations with bounded Q16 messages and normalization 0.75. Within a layer, checks touch disjoint variables and can update in parallel. Each layer uses the posterior values updated by the preceding layer. The `decode.sh bp` entry point selects this schedule automatically. The DPU keeps the BP state in WRAM and returns both posterior arrays for comparison with the CPU reference. The main throughput configuration uses 11 tasklets per DPU.
 
 The workloads cover three bivariate bicycle codes and three hypergraph product codes at four error probabilities. Each qubit has independent X and Z flips with probability `p` per component, giving a total nonidentity probability of `2p − p²`. Syndromes are perfect. The experiments characterize classical decoding under this code-capacity model. Circuit-level fault tolerance and end-to-end feedback latency remain open.
 
@@ -29,9 +29,54 @@ ARRAY_VERIFY=0 BP_SAMPLES=2 BP_CPU_TRIALS=1024 BP_CPU_REPEATS=1 BP_TAIL_TRIALS=1
 bash decode.sh bp --code bb144 --p .002
 ```
 
+On Ubuntu or Ubuntu under WSL, the following installs the host build tools. Check that the installed Go version is 1.22 or later before running a simulation.
+
+```bash
+sudo apt update
+sudo apt install -y build-essential libgomp1 golang-go cmake ninja-build python3 python3-numpy binutils patch util-linux coreutils gawk grep sed
+go version
+```
+
 For BB144 at `p=0.002`, the archived CPU16 median is **143,062 complete decodes/s**. Single-DPU kernel cycles project to **1,097,052 decodes/s** for 2,560 ideally balanced DPUs at 350 MHz. Including the modeled host transfers gives a serial ceiling of **375,101 decodes/s** for the full-block layout at zero launch latency. The CPU result was measured on an Intel Core i9-10900 under WSL2. Both DPU figures depend on their stated timing assumptions.
 
 The BP10 guide covers the supported codes, tasklet settings, DPU tail sample count, output files and supplemental results. [BP10 usage and data](bp10/README.md)
+
+## Experiment scripts
+
+For the six-code Q16 experiment, run `bash decode.sh bp` from the repository root. [decode.sh](decode.sh) calls [bp10/run.sh](bp10/run.sh), which builds the decoder and simulator for that run. The [DPU kernel](bp10/task_code_capacity_colored_wram.c) implements the layered updates. Use `--reference` to read the published tables.
+
+### Layered v2 throughput and tail experiments
+
+These BB144 experiments sweep 1–10 iterations at p = 0.001, 0.003, 0.005, 0.007 and 0.009 with 11 tasklets per DPU. Run phase 1 and then phase 2 for the experiment you need. Run one phase-1 job at a time in a checkout because the jobs use the same simulator source and build files.
+
+| Experiment | Phase 1 | Phase 2 |
+| --- | --- | --- |
+| Throughput and logical error rate | [run_bp_increase_layered_v2_phase1.sh](run_bp_increase_layered_v2_phase1.sh) uses the v2 cycle collector and writes `layered_v2_cycles_raw.txt` and `layered_v2_meta.txt`. | [run_bp_increase_layered_v2_phase2.sh](run_bp_increase_layered_v2_phase2.sh) reads those files, measures CPU throughput, evaluates logical error rate and reports projected DPU throughput. |
+| DPU tail latency | [bp_tail_layered_v2_phase1.sh](bp_tail_layered_v2_phase1.sh) records per-component kernel cycles and verifies posteriors. Its default outputs are `tail_layered_v2_cycles_raw.txt` and `tail_layered_v2_meta.txt`. | [bp_tail_layered_v2_phase2.sh](bp_tail_layered_v2_phase2.sh) computes DPU latency percentiles at 350 MHz. Its X+Z estimate doubles a single component time. The Q16 BP10 runner times the two component passes separately and sums each pair. |
+
+```bash
+# Layered v2 throughput and logical error rate
+bash run_bp_increase_layered_v2_phase1.sh
+bash run_bp_increase_layered_v2_phase2.sh
+
+# Layered v2 DPU tail latency
+bash bp_tail_layered_v2_phase1.sh
+bash bp_tail_layered_v2_phase2.sh
+```
+
+### Other top-level scripts
+
+| Script | Purpose |
+| --- | --- |
+| [setup.sh](setup.sh) | Sets up the shared simulator build for the top-level benchmarks on Linux or WSL. From the repository root, run `bash setup.sh`. It installs build dependencies, rewrites local build paths and rebuilds the simulator. |
+| [run_bp_increase_layered.sh](run_bp_increase_layered.sh) | Runs cooperative v1 throughput phases in order. [Phase 1](run_bp_increase_layered_phase1.sh) collects simulated DPU cycles. [Phase 2](run_bp_increase_layered_phase2.sh) measures CPU throughput and logical error rate and combines the results. |
+| [bp_tail_layered.sh](bp_tail_layered.sh) | Runs cooperative v1 tail phases in order. [Phase 1](bp_tail_layered_phase1.sh) collects DPU cycle statistics. [Phase 2](bp_tail_layered_phase2.sh) runs the host timing benchmark and reads the phase-1 summary. |
+| [run_bp_bench.sh](run_bp_bench.sh), [run_opt_bp_bench.sh](run_opt_bp_bench.sh), [run_adaptive_bp_bench.sh](run_adaptive_bp_bench.sh) | Compare CPU and simulated DPU throughput for the baseline BP decoder, the fixed-iteration optimized decoder, or the prior-dependent adaptive decoder, respectively. [run_compare_all.sh](run_compare_all.sh) runs all three modes. |
+| [run_bp_increase.sh](run_bp_increase.sh) | Sweeps the optimized BP iteration count from 1 to 10 across error rates. |
+| [bp_tail.sh](bp_tail.sh) | Runs the baseline tail-latency experiment at ten iterations and p = 0.001 and 0.009. |
+| [BP_cpu_scaling.sh](BP_cpu_scaling.sh), [BP_linear_scaling.sh](BP_linear_scaling.sh) | Sweep the CPU thread count and the simulated DPU count, respectively, at p = 0.001 and five iterations. |
+| [repro_cycle_tie.sh](repro_cycle_tie.sh) | Checks whether two error rates yield identical simulated cycles at one iteration. Its simulator path is hard-coded to `/home/bp_bench_pkg/uPIMulator`. |
+| [run_bfuf_bench.sh](run_bfuf_bench.sh) | Benchmarks the separate BF-UF decoder on the CPU and simulated DPU. |
 
 ## Third-party software
 
