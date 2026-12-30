@@ -19,8 +19,6 @@ Use Bash and Python 3 to inspect the archived results. These commands read the p
 ```bash
 bash decode.sh bp --reference               # all 24 throughput points
 bash decode.sh bp --reference dpu_tail      # BB144, 10,000 X+Z kernel samples
-bash decode.sh bp --reference decoder_memory      # device and host memory in bytes
-bash decode.sh bp --reference conditional_energy  # assumed power and modeled batch energy
 bash decode.sh bp --help                    # available reference tables and code names
 ```
 
@@ -47,18 +45,48 @@ The BP10 guide covers the supported codes, tasklet settings, DPU tail sample cou
 
 For the six-code Q16 experiment, run `bash decode.sh bp` from the repository root. [decode.sh](decode.sh) calls [bp10/run.sh](bp10/run.sh), which builds the decoder and simulator for that run. The [DPU kernel](bp10/task_code_capacity_colored_wram.c) implements the layered updates. Use `--reference` to read the published tables.
 
-### Q16 BP10 experiment results
+### Run the BP10 memory and energy experiment
 
-| Experiment | What the result covers | Published data |
-| --- | --- | --- |
-| Throughput | CPU16 median and ideal 2,560-DPU kernel throughput for six codes at four error probabilities. A separate model includes host transfers. | [24-point grid](bp10/reference/throughput.csv) · [Transfer model](bp10/reference/transfer_model.csv) |
-| DPU tail latency | Single-DPU kernel latency for 10,000 complete X+Z inputs on BB144 at `p=0.002`, including p99 and p99.9. | [DPU percentiles](bp10/reference/dpu_tail.csv) |
-| Memory footprint | For six codes at `p=0.002`, the byte inventory counts WRAM decoder data, the MRAM block reused across passes, and host input/output buffers per DPU. The allocation summary gives the linked WRAM reservation and measured CPU process memory (RSS/PSS). | [Decoder bytes](bp10/reference/decoder_memory.csv) · [Allocation summary](bp10/reference/memory_summary.csv) |
-| Conditional power and energy | For six codes at `p=0.002`, the model multiplies assumed average system power by the time to complete 10 million X+Z decodes. CPU time uses measured CPU16 throughput. DPU time uses the ideal 2,560-DPU kernel projection and excludes transfers, launch and queueing. | [Energy estimates](bp10/reference/conditional_energy.csv) · [Power assumptions and provenance](bp10/reference/power_conditional.csv) |
+From the repository root on Linux or WSL, run the following in Bash. A single BP10 run collects CPU memory snapshots, determines DPU memory sizes, times the decoder and calculates energy per complete X+Z decode. This example uses BB144 at `p=0.002` and 11 tasklets. The dedicated work directory keeps the outputs from this invocation together.
 
-For **BB144**, the decoder uses **9.59 KiB on the DPU** (4,772 B in WRAM and 5,048 B in MRAM). The host holds another **11.12 KiB** for both component inputs, returned posteriors and shared scratch, giving **20.71 KiB** in total. For the same code, the assumed system powers of **184.75 W** (CPU16) and **769.91 W** (2,560 DPUs) yield **12.91 kJ** and **7.02 kJ** per 10 million decodes, respectively. The **45.65%** energy reduction depends on those power and timing assumptions. BP execution power was not measured on hardware.
+```bash
+mkdir -p .runs
+work=$(mktemp -d "$PWD/.runs/memory-energy.XXXXXXXX")
+DECODER_WORK_DIR="$work" BP_TASKLETS=11 ARRAY_VERIFY=0 BP_SAMPLES=100 \
+    bash decode.sh bp --code bb144 --p .002
+```
 
-A fresh `bash decode.sh bp --code bb144 --p .002` run writes device memory sizes, CPU phase peak RSS/PSS, assumed watts and conditional energy in mJ per X+Z decode to `throughput.json` in the run directory.
+With `ARRAY_VERIFY=0`, the simulator runs one DPU per sampled input. The energy calculation uses the CPU16 throughput timed in this run and the ideal 2,560-DPU throughput projected from the paired kernel cycles. To repeat for another code, use `bb72`, `bb288`, `hgp_rep_5`, `hgp_rep_9` or `hgp_rep_15` in place of `bb144` and rerun the block.
+
+**Inspect memory.** In the same shell, read the output from that run. The CPU probe records resident set size (RSS) and proportional set size (PSS) across decoder phases for one worker with batch sizes 1 and 1,024, and for 16 workers with a batch of 1,024. The JSON summary gives the largest observed RSS and PSS in KiB for each configuration. Device fields report the linked WRAM reservation, IRAM text size and serialized MRAM size in bytes. Input and output fields describe transfer payloads.
+
+```bash
+result=( "$work"/results/bp10.*/throughput.json )
+python3 - "${result[0]}" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    run = json.load(f)
+print("DPU memory and transfer sizes (bytes)", run["memory"])
+print("CPU peak RSS and PSS by configuration (KiB)", run["cpu_phase_peak_memory"])
+PY
+# Inspect individual CPU phase snapshots (16 workers, batch size 1,024)
+cat "$(dirname "${result[0]}")/cpu16_batch1024-memory.jsonl"
+```
+
+**Inspect assumed power and calculate energy.** The runner takes average system power from the documented assumptions. It divides watts by complete decodes per second to obtain joules per decode. The DPU estimate covers kernel time and excludes host transfers, launch and queueing. Electrical power during BP execution requires separate hardware instrumentation. [Power assumptions and sources](bp10/reference/power_conditional.csv)
+
+```bash
+python3 - "${result[0]}" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    run = json.load(f)
+watts = run["assumed_cpu_dpu_W"]
+energy = run["conditional_cpu_dpu_kernel_mJ_per_pair"]
+for name, power, mj in zip(("CPU16", "DPU2560 projection"), watts, energy):
+    batch_j = mj * 10_000_000 / 1000
+    print(f"{name}: {power:.2f} W assumed, {mj:.4f} mJ/decode, {batch_j:.1f} J per 10M decodes")
+PY
+```
 
 ### Layered v2 throughput and tail experiments
 
