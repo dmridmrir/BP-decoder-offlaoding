@@ -37,24 +37,7 @@ func (this *Assembler) Init(command_line_parser *misc.CommandLineParser) {
 
 	this.assemblables = make(map[string]Assemblable, 0)
 
-	this.assemblables["BS"] = new(prim.Bs)
-	this.assemblables["GEMV"] = new(prim.Gemv)
-	this.assemblables["HST-L"] = new(prim.HstL)
-	this.assemblables["HST-S"] = new(prim.HstS)
-	this.assemblables["MLP"] = new(prim.Mlp)
-	this.assemblables["RED"] = new(prim.Red)
-	this.assemblables["SCAN-RSS"] = new(prim.ScanRss)
-	this.assemblables["SCAN-SSA"] = new(prim.ScanSsa)
-	this.assemblables["SEL"] = new(prim.Sel)
-	this.assemblables["TRNS"] = new(prim.Trns)
-	this.assemblables["TS"] = new(prim.Ts)
-	this.assemblables["UNI"] = new(prim.Uni)
-	this.assemblables["VA"] = new(prim.Va)
-	this.assemblables["UF"] = new(prim.Uf)
-	this.assemblables["UF3D"] = new(prim.Uf3d)
-	this.assemblables["UFDN"] = new(prim.Ufdn)
 	this.assemblables["BPMS"] = new(prim.Bpms)
-	this.assemblables["BFUF"] = new(prim.Bfuf)
 	this.assemblables["BP3D"] = new(prim.Bp3d)
 
 	if assemblable, found := this.assemblables[this.benchmark]; found {

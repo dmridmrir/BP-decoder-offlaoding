@@ -30,6 +30,9 @@ func main() {
 		config_validator.Validate()
 
 		bin_dirpath := command_line_parser.StringParameter("bin_dirpath")
+		if err := os.MkdirAll(bin_dirpath, 0755); err != nil {
+			panic(err)
+		}
 		args_filepath := filepath.Join(bin_dirpath, "args.txt")
 		options_filepath := filepath.Join(bin_dirpath, "options.txt")
 
@@ -78,7 +81,7 @@ func InitCommandLineParser() *misc.CommandLineParser {
 	command_line_parser.AddOption(misc.INT, "num_simulation_threads", "16",
 		"number of simulation threads to launch")
 
-	command_line_parser.AddOption(misc.STRING, "benchmark", "BS", "benchmark name")
+	command_line_parser.AddOption(misc.STRING, "benchmark", "BPMS", "benchmark name (BPMS or BP3D)")
 
 	command_line_parser.AddOption(misc.INT, "num_channels", "1", "number of PIM memory channels")
 	command_line_parser.AddOption(

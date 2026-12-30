@@ -1,7 +1,8 @@
 SET(BL 10)
 
-set(CMAKE_C_COMPILER "/root/upmem-2023.2.0-Linux-x86_64/bin/dpu-upmem-dpurte-clang")
-set(CMAKE_C_FLAGS "-w -I/root/uPIMulator/golang/uPIMulator/benchmark/BP3D/support -O2 -S -DNR_TASKLETS=${NR_TASKLETS} -DBL=${BL}")
+get_filename_component(PKG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+set(CMAKE_C_COMPILER "${PKG_ROOT}/qec_pim_package/sdk/bin/dpu-upmem-dpurte-clang")
+set(CMAKE_C_FLAGS "-w -I${CMAKE_CURRENT_SOURCE_DIR}/../support -O2 -S -DNR_TASKLETS=${NR_TASKLETS} -DBL=${BL}")
 
 file(GLOB_RECURSE SRCS *.c)
 

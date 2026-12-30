@@ -79,7 +79,6 @@ ARRAY_VERIFY=0 bash decode.sh bp --code bb144 --p .002
 | [bp_tail.sh](bp_tail.sh) | Runs the baseline tail-latency experiment at ten iterations and p = 0.001 and 0.009. |
 | [BP_cpu_scaling.sh](BP_cpu_scaling.sh), [BP_linear_scaling.sh](BP_linear_scaling.sh) | Sweep the CPU thread count and the simulated DPU count, respectively, at p = 0.001 and five iterations. |
 | [repro_cycle_tie.sh](repro_cycle_tie.sh) | Checks whether two error rates yield identical simulated cycles at one iteration. Its simulator path is hard-coded to `/home/bp_bench_pkg/uPIMulator`. |
-| [run_bfuf_bench.sh](run_bfuf_bench.sh) | Benchmarks the separate BF-UF decoder on the CPU and simulated DPU. |
 
 ## Third-party software
 

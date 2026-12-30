@@ -18,7 +18,6 @@ type Host struct {
 
 	num_simulation_threads int
 
-	benchmark             string
 	num_channels          int
 	num_ranks_per_channel int
 	num_dpus_per_rank     int
@@ -48,7 +47,6 @@ func (this *Host) Init(command_line_parser *misc.CommandLineParser) {
 
 	this.num_simulation_threads = int(command_line_parser.IntParameter("num_simulation_threads"))
 
-	this.benchmark = command_line_parser.StringParameter("benchmark")
 	this.num_channels = int(command_line_parser.IntParameter("num_channels"))
 	this.num_ranks_per_channel = int(command_line_parser.IntParameter("num_ranks_per_channel"))
 	this.num_dpus_per_rank = int(command_line_parser.IntParameter("num_dpus_per_rank"))
@@ -260,11 +258,6 @@ func (this *Host) Load() {
 }
 
 func (this *Host) Schedule(execution int) {
-	// TODO(bongjoon.hyun@gmail.com): fix this
-	if this.benchmark == "TRNS" {
-		this.Load()
-	}
-
 	this.ChannelTransferInputDpuHost(execution)
 	this.ChannelTransferInputDpuMramHeapPointerName(execution)
 }
